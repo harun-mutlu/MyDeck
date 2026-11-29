@@ -21,6 +21,17 @@ The tablet and the PC talk over your local network. Nothing goes through the int
 
 If the tablet can't find the PC (some routers block broadcast traffic), long-press the status screen on the tablet and type the PC's address by hand.
 
+## Security
+
+The tablet and the PC only talk to each other over your local network. The internet is only used for weather and update checks. The first time a tablet connects, both screens show a code, and nothing works until you accept it on the PC.
+
+Android 5.1 and other old Android versions no longer get security updates and have known vulnerabilities. If you're using an old tablet, it's a good idea to:
+
+- **Put the tablet on a guest network or a separate VLAN**, so it can't reach your other devices. MyDeck still has to reach the PC, so allow TCP 47801 (and TCP 47802 for the APK download page) between the tablet and the PC. Many routers' guest networks block all traffic to the main network, so check that yours lets you allow this. Discovery (UDP 47800) usually doesn't cross networks, so you'll need to type the PC's address on the tablet by hand.
+- **Use the tablet only for MyDeck.** Don't browse the web or install other apps on it.
+
+An optional USB mode, where the tablet doesn't have to join the network at all, is planned.
+
 ## Editing the deck
 
 Click **Open editor** in the main window. Drag tiles around, pick an action on the right, and changes reach the tablet as soon as you save. The **Virtual deck** window shows the same deck on the PC, and you can use every tile there too.
