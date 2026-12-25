@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using MyDeck.Server;
 using MyDeck.Server.Core;
 
@@ -21,8 +22,18 @@ static class Program
         var restarting = args.Contains("--updated");
         using var single = new Mutex(false, "MyDeck.Server.Single");
         var owned = false;
-        try { owned = single.WaitOne(restarting ? TimeSpan.FromSeconds(20) : TimeSpan.Zero); }
-        catch (AbandonedMutexException) { owned = true; }
+        bool Wait(int seconds)
+        {
+            try { return single.WaitOne(TimeSpan.FromSeconds(seconds)); }
+            catch (AbandonedMutexException) { return true; }
+        }
+        owned = Wait(restarting ? 3 : 0);
+        if (!owned && restarting)
+        {
+            // 1.0.1 ve öncesi, dosyası değiştikten sonra kapanırken hata verip açık kalıyor.
+            StopOldCopies();
+            owned = Wait(15);
+        }
         if (!owned)
         {
             MessageBox.Show(T("MyDeck is already running. Its icon is in the bottom-right corner of the taskbar."), "MyDeck",
@@ -36,6 +47,23 @@ static class Program
         var hidden = args.Contains("--tepside") || (!restarting && AppSettings.Current.StartMinimized);
         Application.Run(new MainForm(root, startHidden: hidden));
         single.ReleaseMutex();
+    }
+
+    /// <summary>Yalnızca bu klasörden çalışan eski MyDeck'i kapatır.</summary>
+    static void StopOldCopies()
+    {
+        var here = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+        foreach (var p in Process.GetProcessesByName("MyDeck"))
+            using (p)
+                try
+                {
+                    if (p.Id != Environment.ProcessId && string.Equals(Path.GetDirectoryName(p.MainModule?.FileName), here, StringComparison.OrdinalIgnoreCase))
+                    {
+                        p.Kill();
+                        p.WaitForExit(3000);
+                    }
+                }
+                catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { }
     }
 
     static string ResolveRoot(string[] args)

@@ -81,7 +81,7 @@ public sealed partial class Variables
         return true;
     }
 
-    void Save()
+    public void Save()
     {
         try { File.WriteAllText(_path, JsonSerializer.Serialize(new SortedDictionary<string, string>(_v), Profile.Json)); }
         catch {  }

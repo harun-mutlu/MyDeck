@@ -275,14 +275,16 @@ public sealed class MainForm : DarkForm
     {
         _editor?.Close();
         if (_editor is { IsDisposed: false }) return;
+        _server.Vars.Save();
         if (!_updater.Install(_server.Root, hidden: !Visible))
         {
             MessageBox.Show(this, T("The update couldn't be installed: {0}\n\nYou can download it from {1}.", _updater.Error, Updater.ReleasesPage),
                 "MyDeck", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             return;
         }
-        _quitting = true;
-        Close();
+        // Program dosyası artık yenisi. Normal kapanış henüz yüklenmemiş bir parçayı eski dosyada arayıp hata verir.
+        _tray.Visible = false;
+        Process.GetCurrentProcess().Kill();
     }
 
     void Restart(bool hidden)

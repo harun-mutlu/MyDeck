@@ -5,6 +5,8 @@
 
 Your deck and settings stay as they are.
 
+Updating from 1.0.1 or older, Windows may show a MyDeck error window ("Unhandled exception") for a few seconds. That's the old version failing to close. You don't need to do anything: the new version closes it and starts by itself.
+
 ## New
 
 - **Encrypted connection.** Everything between the tablet and the PC is encrypted. The tablet only connects to the PC you paired it with, and the PC only lets in tablets you accepted.
@@ -23,6 +25,7 @@ Your deck and settings stay as they are.
 ## Better
 
 - **Picking a weather city is easier.** Cities and districts show up as you type, in Settings or on the weather tile itself. If the weather can't be read, MyDeck now tries again after a minute.
+- **Updates finish by themselves.** The old version could show an error while closing and stay open, so the new one couldn't start.
 - Some older tablets lose Wi-Fi and never get it back. On Android 9 and older, MyDeck now notices this and turns Wi-Fi off and on again.
 
 ## For plugin authors and contributors
