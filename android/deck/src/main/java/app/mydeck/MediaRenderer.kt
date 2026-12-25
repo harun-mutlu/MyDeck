@@ -18,7 +18,7 @@ import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 
-class MediaRenderer(private val d: Float) {
+class MediaRenderer(private val d: Float, private val cards: CardPainter) {
     class Hit(val id: String, val cx: Float, val cy: Float, val r: Float, val x0: Float = 0f, val x1: Float = 0f)
 
     private val hits = HashMap<String, ArrayList<Hit>>()
@@ -41,11 +41,17 @@ class MediaRenderer(private val d: Float) {
     private var ink = 0
     private var sub = 0
     private var track = 0
+    private var onInk = 0
+    private var groove = 0
 
     fun draw(c: Canvas, t: DeckTile, r: RectF, th: Theme, alpha: Int = 255): Boolean {
         val spec = t.media ?: return false
         val info = MediaStore.get(spec.key)
         ink = th.text; sub = th.sub; track = withAlpha(th.sub, 0.16f)
+        // Yazı rengi koyuysa oynat simgesi ve çubuk zemini de ona göre döner.
+        val lightInk = CardPainter.lum(ink) > 0.5f
+        onInk = if (lightInk) Color.rgb(11, 14, 20) else Color.WHITE
+        groove = withAlpha(if (lightInk) Color.WHITE else ink, 0.14f)
         val list = hits.getOrPut(t.id) { ArrayList() }
         list.clear()
         val tint = if (spec.followArt && info != null && !info.empty) info.tint else (t.color ?: th.accent)
@@ -92,6 +98,7 @@ class MediaRenderer(private val d: Float) {
     private fun cover(c: Canvas, t: DeckTile, r: RectF, th: Theme, info: MediaStore.Info, prev: Bitmap?, fade: Float,
                       spec: MediaSpec, list: ArrayList<Hit>, tint: Int) {
         val k = (r.height() / (120 * d)).coerceIn(0.7f, 1.2f)
+        val ink = if (CardPainter.lum(ink) > 0.5f) ink else Color.WHITE
         val side = max(r.width(), r.height())
         rect.set(r.centerX() - side / 2, r.centerY() - side / 2, r.centerX() + side / 2, r.centerY() + side / 2)
         artInto(c, info.art, prev, fade, rect, r, th.radius)
@@ -233,7 +240,7 @@ class MediaRenderer(private val d: Float) {
             val px = x0 + s2
             c.save(); c.translate(px, by); val kp = press(t, "play"); c.scale(kp, kp)
             fill.color = ink; c.drawCircle(0f, 0f, s2, fill)
-            if (info.playing) pause(c, 0f, 0f, s2 * 0.85f, Color.rgb(11, 14, 20)) else play(c, 1.5f * d * k, 0f, s2 * 0.85f, Color.rgb(11, 14, 20))
+            if (info.playing) pause(c, 0f, 0f, s2 * 0.85f, onInk) else play(c, 1.5f * d * k, 0f, s2 * 0.85f, onInk)
             c.restore()
             list.add(Hit("play", px, by, s2 + 8 * d * k))
             val nx = x0 + 2 * s2 + 20 * d * k
@@ -261,16 +268,26 @@ class MediaRenderer(private val d: Float) {
     private fun frame(c: Canvas, r: RectF, th: Theme, tint: Int, alpha: Int) {
         fill.shader = null
         fill.color = mix(th.tile, tint, 0.13f)
-
-        fill.alpha = alpha
-        c.drawRoundRect(r, th.radius, th.radius, fill)
-        fill.alpha = 255
+        val styled = CardPainter.styled(th)
+        if (styled) cards.fill(c, r, th, fill.color, alpha)
+        else {
+            fill.alpha = alpha
+            c.drawRoundRect(r, th.radius, th.radius, fill)
+            fill.alpha = 255
+        }
+        if (th.style != "flat" && th.style != "outline") {
         fill.shader = shader("glow|$tint|${r.left.toInt()}|${r.top.toInt()}|${r.width().toInt()}") {
             RadialGradient(r.left + r.width() * 0.15f, r.top, max(r.width(), r.height()) * 0.9f,
                 withAlpha(tint, 0.22f), withAlpha(tint, 0f), Shader.TileMode.CLAMP)
         }
         c.drawRoundRect(r, th.radius, th.radius, fill)
         fill.shader = null
+        }
+        if (styled) {
+            val thick = th.line > 1.5f
+            cards.border(c, r, th, if (thick) th.border else mix(th.border, tint, 0.35f), false, false, alpha)
+            return
+        }
         stroke.strokeWidth = max(1f, d); stroke.color = mix(th.border, tint, 0.35f)
         val h = stroke.strokeWidth / 2
         rect.set(r.left + h, r.top + h, r.right - h, r.bottom - h)
@@ -316,7 +333,7 @@ class MediaRenderer(private val d: Float) {
         skip(c, 0f, 0f, sk, if (info.canNext) ink else dim, 1f); c.restore()
         c.save(); c.translate(cx, cy); val k = press(t, "play"); c.scale(k, k)
         fill.color = ink; c.drawCircle(0f, 0f, size, fill)
-        if (info.playing) pause(c, 0f, 0f, size * 0.85f, Color.rgb(11, 14, 20)) else play(c, 2 * d, 0f, size * 0.85f, Color.rgb(11, 14, 20))
+        if (info.playing) pause(c, 0f, 0f, size * 0.85f, onInk) else play(c, 2 * d, 0f, size * 0.85f, onInk)
         c.restore()
         list.add(Hit("prev", cx - gap, cy, max(24 * d, gap * 0.48f)))
         list.add(Hit("play", cx, cy, size + 8 * d))
@@ -328,7 +345,7 @@ class MediaRenderer(private val d: Float) {
 
         val bar = vivid(tint)
         val t = 3 * d * k
-        fill.color = withAlpha(Color.WHITE, 0.14f)
+        fill.color = groove
         rect.set(x, y - t, x + w, y + t); c.drawRoundRect(rect, t, t, fill)
         fill.color = bar
         rect.set(x, y - t, x + max(2 * t, w * f), y + t); c.drawRoundRect(rect, t, t, fill)
@@ -347,7 +364,7 @@ class MediaRenderer(private val d: Float) {
     private fun thinBar(c: Canvas, info: MediaStore.Info, x: Float, y: Float, w: Float, tint: Int, k: Float = 1f) {
         if (w <= 0) return
         val h = 4 * d * k
-        fill.color = withAlpha(Color.WHITE, 0.14f)
+        fill.color = groove
         rect.set(x, y, x + w, y + h); c.drawRoundRect(rect, h / 2, h / 2, fill)
         fill.color = vivid(tint)
         rect.set(x, y, x + max(h, w * frac(info)), y + h); c.drawRoundRect(rect, h / 2, h / 2, fill)

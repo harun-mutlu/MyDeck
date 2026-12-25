@@ -47,6 +47,17 @@ public static class Actions
             case "url":
                 Process.Start(new ProcessStartInfo(X(action.Url) ?? "") { UseShellExecute = true });
                 break;
+            case "text":
+                if (string.IsNullOrEmpty(action.Text)) throw new InvalidDataException(T("The text is empty."));
+                var text = X(action.Text)!;
+                if (action.Op == "paste") await PasteText(text); else TypeText(text);
+                break;
+            case "obs":
+                await Obs.RunAsync(action.Key, X(action.Value), X(action.Text));
+                break;
+            case "ha":
+                await HomeAssistant.CallAsync(action.Key, X(action.Value), X(action.Text));
+                break;
             case "lock":
                 if (!LockWorkStation()) throw new InvalidOperationException(T("Couldn't lock the screen."));
                 break;
@@ -117,6 +128,56 @@ public static class Actions
         var sent = SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<INPUT>());
         if (sent != inputs.Count) throw new InvalidOperationException(T("Couldn't send the keys. Windows blocks this while a window running as administrator is in front."));
     }
+
+    // Metni klavyeden yazılmış gibi gönderir (Türkçe karakterler dahil, Unicode). Satır sonu Enter olur.
+    public static void TypeText(string text)
+    {
+        var inputs = new List<INPUT>();
+        foreach (var ch in text.Replace("\r\n", "\n"))
+        {
+            if (ch == '\n') { inputs.Add(Key(0x0D, false)); inputs.Add(Key(0x0D, true)); continue; }
+            if (ch == '\t') { inputs.Add(Key(0x09, false)); inputs.Add(Key(0x09, true)); continue; }
+            inputs.Add(Unicode(ch, false));
+            inputs.Add(Unicode(ch, true));
+        }
+        for (var i = 0; i < inputs.Count; i += 200)
+        {
+            var chunk = inputs.Skip(i).Take(200).ToArray();
+            if (SendInput((uint)chunk.Length, chunk, Marshal.SizeOf<INPUT>()) != chunk.Length)
+                throw new InvalidOperationException(T("Couldn't send the keys. Windows blocks this while a window running as administrator is in front."));
+            if (inputs.Count > 200) Thread.Sleep(15);
+        }
+    }
+
+    // Uzun metinler için: panoya koyup Ctrl+V gönderir, sonra eski pano içeriğini geri yükler.
+    public static Task PasteText(string text)
+    {
+        var done = new TaskCompletionSource();
+        var th = new Thread(() =>
+        {
+            try
+            {
+                string? old = null;
+                try { if (Clipboard.ContainsText()) old = Clipboard.GetText(); } catch { }
+                Clipboard.SetText(text);
+                SendChord("ctrl+v");
+                Thread.Sleep(300);
+                try { if (old is not null) Clipboard.SetText(old); } catch { }
+                done.SetResult();
+            }
+            catch (Exception ex) { done.SetException(ex); }
+        });
+        th.SetApartmentState(ApartmentState.STA);
+        th.IsBackground = true;
+        th.Start();
+        return done.Task;
+    }
+
+    static INPUT Unicode(char ch, bool up) => new()
+    {
+        type = 1,
+        U = new InputUnion { ki = new KEYBDINPUT { wVk = 0, wScan = ch, dwFlags = 0x0004u | (up ? 0x0002u : 0) } }
+    };
 
     static INPUT Key(ushort vk, bool up) => new()
     {

@@ -1,0 +1,41 @@
+{
+  "id": "power",
+  "name": "Power",
+  "description": "Sleep, restart, shut down or sign out. Restart and shut down wait a few seconds so you can cancel.",
+  "version": "1.0",
+  "author": "MyDeck",
+  "actions": [
+    {
+      "id": "sleep",
+      "name": "Sleep",
+      "description": "Puts the PC to sleep.",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File power.ps1 -Do sleep"
+    },
+    {
+      "id": "restart",
+      "name": "Restart",
+      "description": "Restarts the PC after the delay. Use “Cancel” to stop it.",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File power.ps1 -Do restart -Delay \"{delay}\"",
+      "fields": [ { "id": "delay", "name": "Delay (seconds)", "default": "15", "hint": "0 to 600" } ]
+    },
+    {
+      "id": "shutdown",
+      "name": "Shut down",
+      "description": "Shuts the PC down after the delay. Use “Cancel” to stop it.",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File power.ps1 -Do shutdown -Delay \"{delay}\"",
+      "fields": [ { "id": "delay", "name": "Delay (seconds)", "default": "15", "hint": "0 to 600" } ]
+    },
+    {
+      "id": "cancel",
+      "name": "Cancel restart / shut down",
+      "description": "Stops a restart or shut down that is counting down.",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File power.ps1 -Do cancel"
+    },
+    {
+      "id": "logoff",
+      "name": "Sign out",
+      "description": "Signs out of Windows. Unsaved work is lost.",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File power.ps1 -Do logoff"
+    }
+  ]
+}

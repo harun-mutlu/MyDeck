@@ -4,8 +4,6 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.concurrent.Executors
 
 object AssetCache {
@@ -30,11 +28,7 @@ object AssetCache {
             var ok: File? = null
             try {
                 val tmp = File(dir, "$name.part")
-                val conn = URL(url).openConnection() as HttpURLConnection
-                conn.connectTimeout = 5000
-                conn.readTimeout = 20000
-                conn.inputStream.use { input -> tmp.outputStream().use { input.copyTo(it, 64 * 1024) } }
-                conn.disconnect()
+                SecureLink.download(url.substringAfterLast('/'), tmp)
                 if (tmp.length() > 0 && tmp.renameTo(f)) ok = f
                 trim()
             } catch (_: Exception) { }

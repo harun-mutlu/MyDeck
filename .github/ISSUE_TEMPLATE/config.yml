@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: How to write a plugin
+    url: https://github.com/harun-mutlu/MyDeck/blob/main/PLUGINS.md
+    about: Step by step, with a list of common problems.
+  - name: How to build and change MyDeck
+    url: https://github.com/harun-mutlu/MyDeck/blob/main/CONTRIBUTING.md
+    about: Building, a map of the code and how to send a change.

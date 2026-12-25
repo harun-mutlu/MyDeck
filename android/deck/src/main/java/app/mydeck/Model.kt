@@ -36,6 +36,8 @@ class Layout(
                 wall = wall(t),
                 dim = t.optDouble("dim", 0.2).toFloat(),
                 glass = t.optDouble("glass", 0.4).toFloat(),
+                style = str(t, "style")?.takeIf { it in CardPainter.STYLES },
+                line = t.optDouble("line", 1.0).toFloat().coerceIn(1f, 5f),
             )
             val pagesJson = o.getJSONArray("pages")
             val pages = ArrayList<DeckPage>(pagesJson.length())
@@ -169,6 +171,7 @@ class Theme(
     val accent: Int, val press: Int, val radius: Float, val gap: Float, val pad: Float,
 
     val wall: Wall? = null, val dim: Float = 0.2f, val glass: Float = 0.4f,
+    val style: String? = null, val line: Float = 1f,
 )
 
 class Wall(val type: String, val url: String, val name: String)

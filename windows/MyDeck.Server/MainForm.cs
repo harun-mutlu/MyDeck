@@ -195,18 +195,35 @@ public sealed class MainForm : DarkForm
         if (InvokeRequired) BeginInvoke(a); else a();
     }
 
-    Task<bool> ConfirmPairing(string device, string code)
+    // Tablet vazgeçerse ya da süre dolarsa pencere kendiliğinden kapanır.
+    Task<bool> ConfirmPairing(string device, string code, CancellationToken stop)
     {
-        var tcs = new TaskCompletionSource<bool>();
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         UI(() =>
         {
+            if (stop.IsCancellationRequested) { tcs.TrySetResult(false); return; }
             ShowWindow();
-            var answer = MessageBox.Show(this,
-                T("{0} wants to connect to MyDeck.\n\nCode on the tablet:  {1}\n\nAllow it if the codes match.", device, code),
-                T("MyDeck · New device"), MessageBoxButtons.YesNo, MessageBoxIcon.Question);
-            tcs.TrySetResult(answer == DialogResult.Yes);
+            tcs.TrySetResult(AskPairing(this, device, code, stop, UI));
         });
         return tcs.Task;
+    }
+
+    internal static bool AskPairing(IWin32Window owner, string device, string code, CancellationToken stop, Action<Action> ui)
+    {
+        var yes = new TaskDialogButton(T("The codes match"));
+        var no = new TaskDialogButton(T("Don't allow"));
+        var page = new TaskDialogPage
+        {
+            Caption = T("MyDeck · New device"),
+            Heading = code[..3] + " " + code[3..],
+            Text = T("{0} wants to connect to MyDeck.\n\nAllow it only if the tablet shows the same code. Then confirm it on the tablet too.", device),
+            Icon = TaskDialogIcon.Shield,
+            Buttons = { yes, no },
+            DefaultButton = no,
+            AllowCancel = true,
+        };
+        using var reg = stop.Register(() => ui(() => page.BoundDialog?.Close()));
+        return TaskDialog.ShowDialog(owner, page) == yes && !stop.IsCancellationRequested;
     }
 
     EditorForm? _editor;

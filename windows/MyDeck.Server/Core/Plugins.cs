@@ -29,6 +29,8 @@ public sealed class PluginItem
     [JsonPropertyName("command")] public string Command { get; set; } = "";
     [JsonPropertyName("seconds")] public int Seconds { get; set; } = 10;
     [JsonPropertyName("icon")] public string? Icon { get; set; }
+    // Aç/kapat kartı açıkken tablette parıldasın mı
+    [JsonPropertyName("pulse")] public bool Pulse { get; set; }
     [JsonPropertyName("fields")] public List<PluginField> Fields { get; set; } = new();
 }
 
@@ -84,7 +86,7 @@ public static class PluginManifest
         FileNames.Select(f => Path.Combine(dir, f)).FirstOrDefault(File.Exists);
 }
 
-public sealed record PluginValue(string Value, string? Sub, string? Color, double? Percent, DateTime At);
+public sealed record PluginValue(string Value, string? Sub, string? Color, double? Percent, DateTime At, bool? On = null);
 
 public sealed class PluginHost : IDisposable
 {
@@ -291,11 +293,16 @@ public sealed class PluginHost : IDisposable
 
     public PluginValue? Value(PluginSpec s) => _values.GetValueOrDefault(Key(s));
 
+    /// <summary>Kartın değerini sırasını beklemeden yeniden okutur.</summary>
+    public void ReadSoon(PluginSpec s) => _due[Key(s)] = DateTime.MinValue;
+
+    public PluginItem? DataItem(PluginSpec? s) => Find(s?.Plugin)?.Data.FirstOrDefault(d => d.Id == s?.Item);
+
     public void SetJobs(Profile profile)
     {
         var jobs = new List<(string, PluginInfo, PluginItem, Dictionary<string, string>)>();
         var seen = new HashSet<string>();
-        foreach (var t in profile.Pages.SelectMany(p => p.Tiles).Where(t => t.Kind == "plugin" && t.Plugin is not null))
+        foreach (var t in profile.Pages.SelectMany(p => p.Tiles).Where(t => t.UsesPluginData && t.Plugin is not null))
         {
             var key = Key(t.Plugin!);
             if (!seen.Add(key)) continue;
@@ -353,7 +360,8 @@ public sealed class PluginHost : IDisposable
                 double? pct = null;
                 JsonNode? Get(string en, string old) => o[en] ?? o[old];
                 if (Get("percent", "yuzde") is JsonValue pv && pv.TryGetValue<double>(out var d)) pct = Math.Clamp(d, 0, 1);
-                return new PluginValue(Get("value", "deger")?.ToString() ?? "", Get("sub", "alt")?.ToString(), Get("color", "renk")?.ToString(), pct, DateTime.Now);
+                return new PluginValue(Get("value", "deger")?.ToString() ?? "", Get("sub", "alt")?.ToString(), Get("color", "renk")?.ToString(), pct, DateTime.Now,
+                    o["on"] is JsonValue ov && ov.TryGetValue<bool>(out var on) ? on : null);
             }
             catch { }
         return new PluginValue(line.Length > 60 ? line[..60] : line, null, null, null, DateTime.Now);

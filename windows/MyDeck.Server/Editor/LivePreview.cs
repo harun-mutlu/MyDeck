@@ -23,7 +23,9 @@ static class LivePreview
         using (var fb = new SolidBrush(Color.FromArgb(CardAlpha, tile)))
         using (var pen = new Pen(border, 1))
         {
-            g.FillPath(fb, path);
+            var styled = CardPaint.Styled(th);
+            if (styled) CardPaint.Fill(g, r, th, tile, CardAlpha, own: t.Background is not null);
+            else g.FillPath(fb, path);
             var clip = g.Clip;
             g.SetClip(path, CombineMode.Intersect);
             var ctx = new Ctx(g, r, th, sen, srv, l, ink, sub, bg, Color.FromArgb(26, sub), Color.FromArgb(23, sub));
@@ -39,7 +41,8 @@ static class LivePreview
                 }
             }
             finally { g.Clip = clip; }
-            g.DrawPath(pen, path);
+            if (styled) CardPaint.Border(g, r, th, border, false, false, CardAlpha);
+            else g.DrawPath(pen, path);
         }
     }
 
@@ -518,6 +521,7 @@ static class MediaPreview
     public static int CardAlpha = 255;
     static readonly System.Globalization.CultureInfo Tr = new("tr-TR");
     static Image? _art;
+    static Color _onInk, _groove;
     static int _artRev = -1;
     static string _artKey = "";
 
@@ -542,9 +546,15 @@ static class MediaPreview
         var tint = has && (spec.FollowArt ?? true) ? Ui.ParseColor(st!.Tint) ?? Deck.Accent : Ui.ParseColor(t.Color) ?? Ui.ParseColor(th.Accent) ?? Deck.Accent;
 
         using var path = Rounded(r, th.Radius);
-        using (var fb = new SolidBrush(Color.FromArgb(CardAlpha, Ui.Mix(tileC, tint, 0.13f)))) g.FillPath(fb, path);
+        var lightInk = CardPaint.Lum(ink) > 0.5f;
+        _onInk = lightInk ? Color.FromArgb(11, 14, 20) : Color.White;
+        _groove = Color.FromArgb(36, lightInk ? Color.White : ink);
+        var styled = CardPaint.Styled(th);
+        if (styled) CardPaint.Fill(g, r, th, Ui.Mix(tileC, tint, 0.13f), CardAlpha);
+        else using (var fb = new SolidBrush(Color.FromArgb(CardAlpha, Ui.Mix(tileC, tint, 0.13f)))) g.FillPath(fb, path);
         var clip = g.Clip;
         g.SetClip(path, CombineMode.Intersect);
+        if (th.Style is not ("flat" or "outline"))
         using (var glow = new GraphicsPath())
         {
             var rad = Math.Max(r.Width, r.Height) * 0.9f;
@@ -599,7 +609,9 @@ static class MediaPreview
             else MSquare(g, r, st!, art, ink, sub, tint, ctl, times);
         }
         g.Clip = clip;
-        using var pen = new Pen(Ui.Mix(Ui.ParseColor(th.TileBorder) ?? Deck.Border, tint, 0.35f), 1);
+        var edge = Ui.ParseColor(th.TileBorder) ?? Deck.Border;
+        if (styled) { CardPaint.Border(g, r, th, th.Line > 1.5 ? edge : Ui.Mix(edge, tint, 0.35f), false, false, CardAlpha); return; }
+        using var pen = new Pen(Ui.Mix(edge, tint, 0.35f), 1);
         g.DrawPath(pen, path);
     }
 
@@ -698,7 +710,7 @@ static class MediaPreview
             var s2 = size * 0.85f;
             var by = r.Bottom - p - s2;
             using (var b = new SolidBrush(ink)) g.FillEllipse(b, x0, by - s2, s2 * 2, s2 * 2);
-            PlayIcon(g, x0 + s2, by, s2 * 0.85f, Color.FromArgb(11, 14, 20), st.Playing);
+            PlayIcon(g, x0 + s2, by, s2 * 0.85f, _onInk, st.Playing);
             Skip(g, x0 + 2 * s2 + 20 * k, by, s2 * 0.85f, ink, 1);
             AddHit("play", x0 + s2, by, s2 + 6);
             AddHit("next", x0 + 2 * s2 + 20 * k, by, Math.Max(18, s2));
@@ -710,6 +722,7 @@ static class MediaPreview
     static void MCover(Graphics g, RectangleF r, Theme th, MediaState st, Image? art, Color ink, Color tint)
     {
         var k = Math.Clamp(r.Height / 120f, 0.7f, 1.2f);
+        if (CardPaint.Lum(ink) <= 0.5f) ink = Color.White;
         var side = Math.Max(r.Width, r.Height);
         if (art is not null) g.DrawImage(art, r.Left + (r.Width - side) / 2, r.Top + (r.Height - side) / 2, side, side);
         using (var lg = new LinearGradientBrush(new PointF(0, r.Top + r.Height * 0.35f), new PointF(0, r.Bottom + 1), Color.FromArgb(0, 7, 9, 14), Color.FromArgb(220, 7, 9, 14)))
@@ -761,7 +774,7 @@ static class MediaPreview
         if (knob) _hits.Add(new Hit("seek", new RectangleF(x, y - 12 * k, w, h + 24 * k), x, x + w));
         var bar = Vivid(tint);
         y -= k; h += 2 * k;
-        using (var tb = new SolidBrush(Color.FromArgb(36, 255, 255, 255))) g.FillRectangle(tb, x, y, w, h);
+        using (var tb = new SolidBrush(_groove)) g.FillRectangle(tb, x, y, w, h);
         using (var fb = new SolidBrush(bar)) g.FillRectangle(fb, x, y, Math.Max(4 * k, w * f), h);
         if (knob)
         {
@@ -799,7 +812,7 @@ static class MediaPreview
         Skip(g, cx - gap, cy, size * 0.85f, ink, -1);
         Skip(g, cx + gap, cy, size * 0.85f, ink, 1);
         using (var b = new SolidBrush(ink)) g.FillEllipse(b, cx - size, cy - size, size * 2, size * 2);
-        PlayIcon(g, cx, cy, size * 0.85f, Color.FromArgb(11, 14, 20), playing);
+        PlayIcon(g, cx, cy, size * 0.85f, _onInk, playing);
     }
 
     static void PlayIcon(Graphics g, float cx, float cy, float s, Color c, bool playing)

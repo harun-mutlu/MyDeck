@@ -2,7 +2,7 @@
 
 MyDeck turns an Android tablet into a control panel for your Windows PC. You put tiles on a grid and each tile does something on the computer: open an app, press a shortcut, run a macro, change the volume of one app, show CPU temperature, control whatever is playing.
 
-The tablet and the PC talk over your local network. Nothing goes through the internet.
+The tablet and the PC talk over your local network, and the connection is encrypted. Nothing between them goes through the internet.
 
 ![The MyDeck editor with the sample deck](docs/editor.png)
 
@@ -17,13 +17,15 @@ The tablet and the PC talk over your local network. Nothing goes through the int
 1. Download `MyDeck-Setup.exe` from the [latest release](https://github.com/harun-mutlu/MyDeck/releases/latest) and run it. It installs for your user only and doesn't need admin rights. If you'd rather not install anything, download `MyDeck-win-x64.zip` instead, unzip it anywhere and run `MyDeck.exe`.
 2. The app isn't code-signed, so Windows may show "Windows protected your PC" the first time. Click **More info** and then **Run anyway**. Windows Firewall will then ask about network access; allow it on private networks.
 3. On the tablet, open the browser and go to the address shown in the MyDeck window. Download and install the APK. Android may ask you to allow installs from the browser.
-4. Open MyDeck on the tablet. It finds the PC by itself. The first time, both screens show a code; accept the connection on the PC if the codes match.
+4. Open MyDeck on the tablet. It finds the PC by itself. The first time, both screens show a code; if it's the same, confirm it on the PC and on the tablet.
 
 If the tablet can't find the PC (some routers block broadcast traffic), long-press the status screen on the tablet and type the PC's address by hand.
 
 ## Security
 
-The tablet and the PC only talk to each other over your local network. The internet is only used for weather and update checks. The first time a tablet connects, both screens show a code, and nothing works until you accept it on the PC.
+The first time a tablet connects, both screens show a code, and nothing works until you confirm it on both. After that the connection is encrypted, the tablet only talks to that PC, and the PC only accepts tablets you've confirmed. A tablet can only press tiles that are on your deck; it can't send commands of its own.
+
+The connection itself never leaves your local network. MyDeck uses the internet for weather, update checks, feedback you send, and a one-time download of a converter (ffmpeg) if you use a video or GIF. For weather, the city you type and the location of the city you pick go to [Open-Meteo](https://open-meteo.com/); MyDeck never looks up where you are. Plugins can use the internet too.
 
 Android 5.1 and other old Android versions no longer get security updates and have known vulnerabilities. If you're using an old tablet, it's a good idea to:
 
@@ -46,8 +48,14 @@ Tile types:
 - Sensor graphs: CPU, GPU, RAM, disk, network. Temperatures and power need [HWiNFO](https://www.hwinfo.com/) running with shared memory turned on.
 - Clocks, timers, stopwatches, calendar and weather (weather data from [Open-Meteo](https://open-meteo.com/))
 - Folders and pages
+- OBS Studio: switch scenes, start and stop recording or streaming, mute sources, show or hide sources. On/off tiles follow OBS, and its state is available as variables like `{obs_scene}` and `{obs_recording}`.
+- Home Assistant: call any service, such as turning a light or plug on and off, or activating a scene
+
+OBS and Home Assistant are set up under **Settings**. For OBS, turn on **Tools → WebSocket Server Settings** in OBS 28 or newer and copy the port and password. For Home Assistant, create a long-lived access token from your profile page. Passwords and tokens are stored encrypted for your Windows account.
 
 Pages can switch on their own when a given program comes to the front.
+
+Under **Appearance and wallpaper** you can pick a theme and a tile style, use an image or a video as wallpaper, and save your look as a theme file to share.
 
 ## Plugins
 
@@ -74,7 +82,7 @@ A plugin is a folder with a `plugin.json` file and whatever scripts it needs, pa
 
 `actions` entries run their command when a tile is pressed. `data` entries run every `seconds` seconds and the last line they print becomes the tile's value. If that line is JSON, these keys are read: `value`, `sub`, `color` and `percent` (0 to 1). `{field}` in a command is replaced with what the user typed into that field.
 
-Plugins run commands on your PC with your permissions, so only install ones you trust. Two small examples are in [`samples/plugins`](samples/plugins).
+Plugins run commands on your PC with your permissions, so only install ones you trust. Examples are in [`samples/plugins`](samples/plugins): Spotify, Discord, counter, ping, screen off, audio device switcher, power (sleep, restart, shut down), light/dark mode and system info. Each release also has them as ready-to-install `.mydeckplugin` files. See [PLUGINS.md](PLUGINS.md) for how to write your own.
 
 Plugins made for other deck apps don't work in MyDeck.
 
@@ -102,9 +110,11 @@ A build made this way uses the Android debug key, so its APK can't update a tabl
 
 Ports: UDP 47800 for discovery, TCP 47801 for the connection, TCP 47802 for the APK download page.
 
-## Feedback
+## Feedback and contributing
 
-Use **Send feedback** in the main window, or open an issue here.
+Use **Send feedback** in the main window, or [open an issue](https://github.com/harun-mutlu/MyDeck/issues/new/choose).
+
+Want to help or change something yourself? See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

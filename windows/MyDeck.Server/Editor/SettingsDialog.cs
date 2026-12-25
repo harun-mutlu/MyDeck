@@ -9,8 +9,6 @@ sealed class SettingsDialog : DarkForm
     readonly Updater _updater;
     readonly Label _updateStatus;
     readonly Button _check;
-    readonly ModernTextBox _city;
-    readonly Label _cityStatus;
 
     public bool RestartNeeded { get; private set; }
 
@@ -89,19 +87,74 @@ sealed class SettingsDialog : DarkForm
 
         var weather = Card(T("Weather"));
         weather.Controls.Add(Ui.Caption(T("City for weather tiles")));
-        var cityRow = Ui.Row();
-        _city = new ModernTextBox { Width = W - 24 - 110, Text = s.WeatherCity ?? "", PlaceholderText = T("e.g. Istanbul") };
-        var find = Ui.Button(T("Find"), width: 100);
-        find.Margin = new Padding(10, 0, 0, 0);
-        cityRow.Controls.AddRange(new Control[] { _city, find });
-        _cityStatus = new Label
+        weather.Controls.Add(new CityBox(server, W - 24));
+
+        var obs = Card(T("OBS Studio"));
+        obs.Controls.Add(Ui.Caption(T("Address and port")));
+        var obsRow = Ui.Row();
+        var obsHost = new ModernTextBox { Width = W - 24 - 110, Text = s.ObsHost ?? "", PlaceholderText = T("empty = off · usually localhost") };
+        var obsPort = new ModernTextBox { Width = 100, Text = (s.ObsPort ?? 4455).ToString(), Margin = new Padding(10, 0, 0, 0) };
+        obsRow.Controls.AddRange(new Control[] { obsHost, obsPort });
+        obs.Controls.Add(obsRow);
+        obs.Controls.Add(Ui.Caption(T("Password")));
+        var obsPass = new ModernTextBox { Width = W - 24, UseSystemPasswordChar = true, PlaceholderText = Secret.Unprotect(s.ObsPassword) is { Length: > 0 } ? T("saved · type to change") : T("from OBS → Tools → WebSocket Server Settings") };
+        obs.Controls.Add(obsPass);
+        var obsStatus = new Label { ForeColor = Ui.Muted, Font = Ui.Small, AutoSize = true, MaximumSize = new Size(W - 24, 0), Margin = new Padding(0, 4, 0, 4) };
+        void ObsStatus()
         {
-            ForeColor = Ui.Muted, Font = Ui.Small, AutoSize = true, MaximumSize = new Size(W - 24, 0), Margin = new Padding(0, 4, 0, 4),
-            Text = s.WeatherLat is null ? T("Not set. Weather tiles stay empty until you pick a city.") : T("Data from Open-Meteo."),
+            if (IsDisposed) return;
+            if (InvokeRequired) { BeginInvoke(ObsStatus); return; }
+            obsStatus.ForeColor = Obs.Connected ? Ui.Good : Ui.Muted;
+            obsStatus.Text = !Obs.Configured ? T("Off. Enter an address to control OBS from tiles.")
+                : Obs.Connected ? T("Connected. Scene: {0}", Obs.Scene)
+                : Obs.LastError is { } err ? T("Not connected: {0}", err) : T("Not connected. Is OBS open?");
+        }
+        var obsSave = Ui.Button(T("Save and connect"), width: 180);
+        obsSave.Click += (_, _) =>
+        {
+            var st = AppSettings.Current;
+            st.ObsHost = string.IsNullOrWhiteSpace(obsHost.Text) ? null : obsHost.Text.Trim();
+            st.ObsPort = int.TryParse(obsPort.Text.Trim(), out var port) && port is > 0 and < 65536 ? port : 4455;
+            if (obsPass.Text.Length > 0) st.ObsPassword = Secret.Protect(obsPass.Text);
+            AppSettings.Save();
+            obsPass.Text = "";
+            Obs.Reconnect();
+            obsStatus.ForeColor = Ui.Muted; obsStatus.Text = T("Connecting…");
         };
-        find.Click += async (_, _) => await FindCity(find);
-        _city.KeyDown += async (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; await FindCity(find); } };
-        weather.Controls.AddRange(new Control[] { cityRow, _cityStatus });
+        obs.Controls.AddRange(new Control[] { obsSave, obsStatus });
+        Obs.Changed += ObsStatus;
+        FormClosed += (_, _) => Obs.Changed -= ObsStatus;
+        ObsStatus();
+
+        var ha = Card(T("Home Assistant"));
+        ha.Controls.Add(Ui.Caption(T("Address")));
+        var haUrl = new ModernTextBox { Width = W - 24, Text = s.HaUrl ?? "", PlaceholderText = "http://homeassistant.local:8123" };
+        ha.Controls.Add(haUrl);
+        ha.Controls.Add(Ui.Caption(T("Long-lived access token")));
+        var haToken = new ModernTextBox { Width = W - 24, UseSystemPasswordChar = true, PlaceholderText = Secret.Unprotect(s.HaToken) is { Length: > 0 } ? T("saved · type to change") : T("Profile → Security → Long-lived access tokens") };
+        ha.Controls.Add(haToken);
+        var haStatus = new Label { ForeColor = Ui.Muted, Font = Ui.Small, AutoSize = true, MaximumSize = new Size(W - 24, 0), Margin = new Padding(0, 4, 0, 4),
+            Text = HomeAssistant.Configured ? T("Saved.") : T("Off.") };
+        var haSave = Ui.Button(T("Save and test"), width: 180);
+        haSave.Click += async (_, _) =>
+        {
+            var st = AppSettings.Current;
+            st.HaUrl = string.IsNullOrWhiteSpace(haUrl.Text) ? null : haUrl.Text.Trim();
+            if (haToken.Text.Length > 0) st.HaToken = Secret.Protect(haToken.Text.Trim());
+            AppSettings.Save();
+            haToken.Text = "";
+            if (!HomeAssistant.Configured) { haStatus.ForeColor = Ui.Muted; haStatus.Text = T("Off."); return; }
+            haStatus.ForeColor = Ui.Muted; haStatus.Text = T("Testing…");
+            haSave.Enabled = false;
+            try
+            {
+                var n = (await HomeAssistant.EntitiesAsync()).Count;
+                haStatus.ForeColor = Ui.Good; haStatus.Text = T("Connected · {0} entities.", n);
+            }
+            catch (Exception ex) { haStatus.ForeColor = Ui.Bad; haStatus.Text = T("Couldn't connect: {0}", ex.Message); }
+            finally { if (!haSave.IsDisposed) haSave.Enabled = true; }
+        };
+        ha.Controls.AddRange(new Control[] { haSave, haStatus });
 
         var folders = Card(T("Files"));
         var open = Ui.Button(T("Open data folder"), width: 200);
@@ -142,38 +195,5 @@ sealed class SettingsDialog : DarkForm
             Updater.Phase.Failed => T("Couldn't check for updates: {0}", _updater.Error),
             _ => T("Updates come from GitHub ({0}).", Updater.Repo),
         };
-    }
-
-    async Task FindCity(Control anchor)
-    {
-        var q = _city.Text.Trim();
-        if (q.Length < 2) return;
-        _cityStatus.ForeColor = Ui.Muted;
-        _cityStatus.Text = T("Searching…");
-        List<WeatherWatcher.Place> places;
-        try { places = await WeatherWatcher.Search(q); }
-        catch (Exception ex) { _cityStatus.ForeColor = Ui.Bad; _cityStatus.Text = T("Couldn't search: {0}", ex.Message); return; }
-        if (places.Count == 0) { _cityStatus.Text = T("No city found with that name."); return; }
-        var m = new ContextMenuStrip { ShowImageMargin = false };
-        foreach (var p in places)
-        {
-            var place = p;
-            m.Items.Add(p.Detail.Length > 0 ? $"{p.Name}  ·  {p.Detail}" : p.Name, null, (_, _) => Pick(place));
-        }
-        m.Show(anchor, new Point(0, anchor.Height));
-        _cityStatus.Text = T("Pick one from the list.");
-    }
-
-    void Pick(WeatherWatcher.Place p)
-    {
-        var s = AppSettings.Current;
-        s.WeatherCity = p.Name;
-        s.WeatherLat = p.Lat;
-        s.WeatherLon = p.Lon;
-        AppSettings.Save();
-        _city.Text = p.Name;
-        _cityStatus.ForeColor = Ui.Good;
-        _cityStatus.Text = T("Saved: {0}. Data from Open-Meteo.", p.Detail.Length > 0 ? $"{p.Name}, {p.Detail}" : p.Name);
-        _server.Weather.Refresh();
     }
 }

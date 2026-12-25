@@ -20,7 +20,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
-class WidgetRenderer(private val d: Float, context: android.content.Context) {
+class WidgetRenderer(private val d: Float, context: android.content.Context, private val cards: CardPainter) {
     private val weatherArtwork by lazy { WeatherArtwork(context.applicationContext) }
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -41,6 +41,11 @@ class WidgetRenderer(private val d: Float, context: android.content.Context) {
     private fun frame(c: Canvas, r: RectF, th: Theme, accent: Int?, k: Float, alpha: Int) {
         fill.shader = null
         fill.color = if (accent != null) mix(th.tile, accent, k) else th.tile
+        if (CardPainter.styled(th)) {
+            cards.fill(c, r, th, fill.color, alpha)
+            cards.border(c, r, th, if (accent != null) mix(th.border, accent, 0.75f) else th.border, accent != null, false, alpha)
+            return
+        }
         fill.alpha = alpha
         c.drawRoundRect(r, th.radius, th.radius, fill)
         fill.alpha = 255
@@ -299,7 +304,7 @@ class WidgetRenderer(private val d: Float, context: android.content.Context) {
         var y = top + hh / 2 - (big * 0.75f + lines * 18 * d * k) / 2 + big * 0.75f
         put(c, deg(n.t), x0, y, big, ink, light)
         if (showCond) { y += 18 * d * k; put(c, n.cond, x0, y, 13 * d * k, ink, medium, maxW = tw) }
-        if (extra) { y += 18 * d * k; put(c, "Hissedilen ${deg(n.feels)} · Nem %${n.hum ?: "–"}", x0, y, 12 * d * k, sub, regular, maxW = tw) }
+        if (extra) { y += 18 * d * k; put(c, I18n.t("Feels like {0} · Humidity {1}%", deg(n.feels), n.hum ?: "–"), x0, y, 12 * d * k, sub, regular, maxW = tw) }
         if (w > 200 * d) put(c, "↑${deg(n.hi)}  ↓${deg(n.lo)}", r.right - p, r.top + p + 10 * d * k, 12 * d * k, sub, medium, Paint.Align.RIGHT)
     }
 
@@ -326,7 +331,7 @@ class WidgetRenderer(private val d: Float, context: android.content.Context) {
     private fun hours(c: Canvas, t: DeckTile, r: RectF, x: WeatherStore.Data, p: Float) {
         val n = x.now
         val w = r.width(); val h = r.height()
-        caption(c, t.label ?: x.place.ifEmpty { "Hava" }, r.left + p, r.top + p + 10 * d)
+        caption(c, t.label ?: x.place.ifEmpty { I18n.t("Weather") }, r.left + p, r.top + p + 10 * d)
         if (x.at.isNotEmpty()) put(c, I18n.t("updated {0}", x.at), r.right - p, r.top + p + 10 * d, 12 * d, sub, regular, Paint.Align.RIGHT)
         val s = if (w < h * 1.3f) min(h * 0.46f, 145 * d) else min(h * 0.36f, 100 * d)
         val iy = r.top + p + 24 * d + s * 0.45f

@@ -11,6 +11,11 @@ public sealed class AppSettings
     public string? WeatherCity { get; set; }
     public double? WeatherLat { get; set; }
     public double? WeatherLon { get; set; }
+    public string? ObsHost { get; set; }
+    public int? ObsPort { get; set; }
+    public string? ObsPassword { get; set; }
+    public string? HaUrl { get; set; }
+    public string? HaToken { get; set; }
 
     static string? _path;
     public static AppSettings Current { get; private set; } = new();

@@ -28,9 +28,7 @@ class Connection(
         fun onLayout(layout: Layout)
         fun onToast(text: String)
         fun onState(states: JSONObject)
-        fun onUpdate(url: String) {}
-
-        fun onKey(key: String) {}
+        fun onUpdate(sha256: String) {}
 
         fun onLayoutJson(json: String) {}
 
@@ -39,7 +37,7 @@ class Connection(
         fun onGoto(pageId: String?, back: Boolean) {}
     }
 
-    enum class State { SEARCHING, CONNECTING, PAIRING, CONNECTED, DENIED }
+    enum class State { SEARCHING, CONNECTING, PAIRING, CONNECTED, DENIED, WRONG_PC }
 
     companion object {
         const val PORT = 47801
@@ -55,6 +53,45 @@ class Connection(
     @Volatile private var socket: Socket? = null
     @Volatile private var out: OutputStreamWriter? = null
     private var thread: Thread? = null
+    private val guard = WifiGuard(context)
+
+    /** Eşleşirken kullanıcının "kodlar aynı" yanıtı; yalnızca o anki bağlantıya aittir. */
+    @Volatile private var pairing: Pairing? = null
+    @Volatile private var refused = false
+    private class Pairing(val pin: String) { @Volatile var agreed = false }
+
+    /** Kimliği tutmayan bilgisayarlar. Ağdaki sahte biri asıl bilgisayarın bulunmasını engellemesin diye bir süre atlanır. */
+    private val wrong = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    @Volatile private var sawWrong = false
+
+    init {
+        // Eski sürümün anahtarı ağdan şifresiz geçmişti; artık kullanılmaz.
+        if (prefs.contains("key")) prefs.edit().remove("key").apply()
+    }
+
+    /** Kullanıcı iki ekrandaki kodu karşılaştırdı. */
+    fun answerPairing(same: Boolean) {
+        val p = pairing ?: return
+        if (same) { p.agreed = true; send(JSONObject().put("t", "pairok")) }
+        else { pairing = null; refused = true; send(JSONObject().put("t", "pairno")) }
+    }
+
+    /** Kayıtlı bilgisayarı unutur; sıradaki bağlantı baştan eşleşir. */
+    fun forgetComputer() {
+        prefs.edit().remove("pin").remove("deviceKey").apply()
+        SecureLink.target = null
+        wrong.clear()
+        sawWrong = false
+        closeQuietly()
+        thread?.interrupt()
+    }
+
+    private fun skipped(host: String): Boolean {
+        val until = wrong[host] ?: return false
+        if (SystemClock.elapsedRealtime() < until) return true
+        wrong.remove(host)
+        return false
+    }
 
     fun start() {
         if (running) return
@@ -83,13 +120,16 @@ class Connection(
 
     private fun loop(my: Any) {
         var backoff = 500L
+        guard.recover()
         while (alive(my)) {
-            post { listener.onStatus(State.SEARCHING, I18n.t("Looking for your computer…")) }
+            if (sawWrong) post { listener.onStatus(State.WRONG_PC, "") }
+            else post { listener.onStatus(State.SEARCHING, I18n.t("Looking for your computer…")) }
             val target = findServer()
             if (target == null) {
+                guard.searching { alive(my) }
                 sleep(backoff); backoff = (backoff * 2).coerceAtMost(4000); continue
             }
-            post { listener.onStatus(State.CONNECTING, I18n.t("Connecting · {0}", target.third)) }
+            if (!sawWrong) post { listener.onStatus(State.CONNECTING, I18n.t("Connecting · {0}", target.third)) }
             if (!alive(my)) break
             val denied = session(target.first, target.second, target.third, my)
             if (denied) {
@@ -97,6 +137,7 @@ class Connection(
                 sleep(10_000)
             } else sleep(400)
             backoff = 500L
+            attempts = 0
         }
     }
 
@@ -120,13 +161,24 @@ class Connection(
     private fun findServer(): Triple<InetAddress, Int, String>? {
         val name = prefs.getString("hostName", "PC") ?: "PC"
         for (h in listOfNotNull(prefs.getString("manual", null), prefs.getString("host", null)).distinct()) {
+            if (skipped(h)) continue
             if (reachable(h, 700)) return Triple(InetAddress.getByName(h), PORT, name)
         }
         broadcastSearch()?.let { return it }
         attempts++
-        if (attempts % 3 == 1) scanSubnet()?.let { return it }
+        // Tam ağ taraması ağır bir iştir; bilgisayar saatlerce kapalıyken sürekli yapılırsa
+        // modem tableti engelleyebiliyor ya da tabletin Wi-Fi'si takılabiliyor. Bu yüzden
+        // yalnızca birkaç başarısız denemeden sonra ve en fazla 10 dakikada bir yapılır.
+        val now = SystemClock.elapsedRealtime()
+        if (attempts >= 3 && (lastScan == 0L || now - lastScan > SCAN_EVERY_MS)) {
+            lastScan = now
+            scanSubnet()?.let { return it }
+        }
         return null
     }
+
+    private var lastScan = 0L
+    private val SCAN_EVERY_MS = 10 * 60_000L
 
     private fun wifiInfo(): Pair<Int, Int>? {
         val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
@@ -155,7 +207,8 @@ class Connection(
             sock.soTimeout = 400
             val msg = "MYDECK?".toByteArray()
             val buf = ByteArray(256)
-            val until = SystemClock.uptimeMillis() + 2400
+            // Bilgisayar 3 sn'de bir kendini duyurur; pencere bunu kaçırmayacak kadar uzun.
+            val until = SystemClock.uptimeMillis() + 3500
             var nextSend = 0L
             while (SystemClock.uptimeMillis() < until) {
                 if (SystemClock.uptimeMillis() >= nextSend) {
@@ -166,7 +219,7 @@ class Connection(
                     val p = DatagramPacket(buf, buf.size)
                     sock.receive(p)
                     val parts = String(p.data, 0, p.length, Charsets.UTF_8).trim().split(" ", limit = 3)
-                    if (parts.size >= 2 && parts[0] == "MYDECK!") {
+                    if (parts.size >= 2 && parts[0] == "MYDECK!" && !skipped(p.address.hostAddress ?: "")) {
                         val name = parts.getOrElse(2) { "PC" }
                         prefs.edit().putString("host", p.address.hostAddress).putString("hostName", name).apply()
                         return Triple(p.address, parts[1].toIntOrNull() ?: PORT, name)
@@ -190,7 +243,7 @@ class Connection(
         val count = Integer.reverseBytes(mask.inv()).let { if (it <= 0) 255 else it }
         val self = Integer.reverseBytes(ip)
         val found = java.util.concurrent.atomic.AtomicReference<String?>(null)
-        val pool = Executors.newFixedThreadPool(48)
+        val pool = Executors.newFixedThreadPool(12)
         try {
             for (i in 1 until count) {
                 val be = base + i
@@ -198,7 +251,7 @@ class Connection(
                 pool.execute {
                     if (found.get() != null) return@execute
                     val host = "${be ushr 24 and 0xFF}.${be ushr 16 and 0xFF}.${be ushr 8 and 0xFF}.${be and 0xFF}"
-                    if (reachable(host, 300)) found.compareAndSet(null, host)
+                    if (!skipped(host) && reachable(host, 400)) found.compareAndSet(null, host)
                 }
             }
             pool.shutdown()
@@ -212,16 +265,32 @@ class Connection(
 
     private fun session(host: InetAddress, port: Int, name: String, my: Any): Boolean {
         var denied = false
+        refused = false
+        var reported = false
         val s = Socket()
+        val addr = host.hostAddress ?: ""
         try {
             s.tcpNoDelay = true
             s.connect(InetSocketAddress(host, port), 1500)
             s.soTimeout = 7000
             socket = s
-            val w = OutputStreamWriter(s.getOutputStream(), Charsets.UTF_8)
+            val pin = prefs.getString("pin", null)
+            val key = prefs.getString("deviceKey", null)
+            val link = SecureLink.open(s, addr, port, pin)
+            val w = OutputStreamWriter(link.tls.outputStream, Charsets.UTF_8)
             out = w
-            val r = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8), 64 * 1024)
-            send(hello())
+            val r = BufferedReader(InputStreamReader(link.tls.inputStream, Charsets.UTF_8), 64 * 1024)
+            val nonce = SecureLink.random()
+            val hi = hello().put("app", 3).put("commit", SecureLink.hex(SecureLink.sha256(nonce)))
+            val id = hi.optString("id")
+            // Anahtar yalnızca kimliği doğrulanmış bilgisayara gönderilir.
+            if (pin != null && key != null) {
+                hi.put("key", key)
+                SecureLink.target = SecureLink.Target(addr, port, pin, id, key)
+            }
+            var trusted = pin != null
+            var revealed = false
+            send(hi)
 
             val pinger = Thread({
                 var n = 0
@@ -235,20 +304,37 @@ class Connection(
                 val line = r.readLine() ?: break
                 val msg = try { JSONObject(line) } catch (_: Exception) { continue }
 
-                try { when (msg.optString("t")) {
+                val type = msg.optString("t")
+                // Eşleşme bitene kadar karşıdaki herhangi biri olabilir; ondan kart da bilgi de kabul edilmez.
+                if (!trusted && type != "pair" && type != "key" && type != "denied" && type != "toast") continue
+                try { when (type) {
                     "pair" -> {
-                        val code = msg.optString("code")
-                        post { listener.onStatus(State.PAIRING, name); listener.onPairCode(code) }
+                        val theirs = SecureLink.unhex(msg.optString("n"))
+                        if (theirs != null && !revealed) {
+                            revealed = true
+                            send(JSONObject().put("t", "reveal").put("n", SecureLink.hex(nonce)))
+                            pairing = Pairing(link.fingerprint)
+                            val code = SecureLink.code(link.fingerprint, nonce, theirs)
+                            post { listener.onStatus(State.PAIRING, name); listener.onPairCode(code) }
+                        }
                     }
                     "key" -> {
                         val k = msg.optString("k")
-                        if (k.isNotEmpty()) listener.onKey(k)
+                        val p = pairing
+                        // Tablette onaylanmadan gelen anahtar, sahte bir bilgisayardan olabilir.
+                        if (p == null || !p.agreed || k.isEmpty()) break
+                        prefs.edit().putString("pin", p.pin).putString("deviceKey", k).commit()
+                        SecureLink.target = SecureLink.Target(addr, port, p.pin, id, k)
+                        pairing = null
+                        trusted = true
                     }
                     "layout" -> {
                         msg.optString("lang").takeIf { it == "tr" || it == "en" }?.let { I18n.lang = it }
                         val layout = Layout.parse(msg)
                         listener.onLayoutJson(line)
                         post { listener.onStatus(State.CONNECTED, name); listener.onLayout(layout) }
+                        sawWrong = false
+                        if (!reported) { reported = true; guard.connected()?.let { send(it) } }
                     }
                     "state" -> {
                         val st = msg.optJSONObject("s")
@@ -283,25 +369,30 @@ class Connection(
                         post { LiveStore.apply(h) }
                     }
                     "update" -> {
-                        val url = msg.optString("url")
-                        if (url.isNotEmpty()) post { listener.onUpdate(url) }
+                        val sha = msg.optString("sha256")
+                        if (sha.isNotEmpty()) post { listener.onUpdate(sha) }
                     }
                     "goto" -> {
                         val id = if (msg.isNull("page")) null else msg.optString("page").ifEmpty { null }
                         val back = msg.optBoolean("back", false)
                         post { listener.onGoto(id, back) }
                     }
+                    "wifiok" -> guard.delivered(msg.optInt("c"))
                     "denied" -> { denied = true; break }
                 } } catch (e: java.io.IOException) { throw e } catch (_: Exception) { }
             }
             pinger.interrupt()
+        } catch (_: SecureLink.WrongComputer) {
+            wrong[addr] = SystemClock.elapsedRealtime() + 30_000
+            sawWrong = true
         } catch (_: Exception) {
         } finally {
+            pairing = null
             out = null
             socket = null
             try { s.close() } catch (_: Exception) {}
         }
-        return denied
+        return denied || refused
     }
 
     private fun closeQuietly() {

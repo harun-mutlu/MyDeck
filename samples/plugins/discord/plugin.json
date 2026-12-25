@@ -1,0 +1,30 @@
+{
+  "id": "discord",
+  "name": "Discord",
+  "description": "Mute, deafen and jump to a channel. Mute and deafen need a keybind in Discord, see each action.",
+  "version": "1.0",
+  "author": "MyDeck",
+  "actions": [
+    {
+      "id": "mute",
+      "name": "Mute / unmute",
+      "description": "In Discord, open Settings → Keybinds and add “Toggle Mute” with the same keys. Some games and programs running as administrator block these keys; use an “On / off” tile for the microphone there.",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File discord.ps1 -Do keys -Keys \"{keys}\"",
+      "fields": [ { "id": "keys", "name": "Keys set in Discord", "default": "ctrl+alt+shift+m", "hint": "e.g. ctrl+alt+shift+m or f9" } ]
+    },
+    {
+      "id": "deafen",
+      "name": "Deafen / undeafen",
+      "description": "In Discord, open Settings → Keybinds and add “Toggle Deafen” with the same keys.",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File discord.ps1 -Do keys -Keys \"{keys}\"",
+      "fields": [ { "id": "keys", "name": "Keys set in Discord", "default": "ctrl+alt+shift+d", "hint": "e.g. ctrl+alt+shift+d or f10" } ]
+    },
+    {
+      "id": "open",
+      "name": "Open a channel or chat",
+      "description": "Brings Discord to that channel. Leave the link empty to open your friends list.",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File discord.ps1 -Do open -Link \"{link}\"",
+      "fields": [ { "id": "link", "name": "Channel link", "default": "", "hint": "In Discord: right-click the channel → Copy Link" } ]
+    }
+  ]
+}

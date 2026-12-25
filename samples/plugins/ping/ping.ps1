@@ -1,4 +1,4 @@
-param([string]$address = "1.1.1.1")
+﻿param([string]$address = "1.1.1.1")
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $p = New-Object System.Net.NetworkInformation.Ping
 try { $r = $p.Send($address, 2000) } catch { $r = $null }

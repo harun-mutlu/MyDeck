@@ -8,6 +8,7 @@ static class ActionText
     public static readonly (string Type, string Name)[] StepTypes =
     {
         ("keys", T("Keyboard shortcut")), ("media", T("Media and volume")), ("run", T("Open a program or file")), ("url", T("Open a web address")),
+        ("text", T("Type text")), ("obs", T("OBS Studio")), ("ha", T("Home Assistant")),
         ("delay", T("Wait")), ("setvar", T("Set a variable")), ("if", T("Condition (if…)")), ("multi", T("Several actions")),
         ("page", T("Switch the tablet to a page")), ("back", T("Send the tablet back")), ("lock", T("Lock the screen")),
     };
@@ -35,6 +36,9 @@ static class ActionText
             "run" => T("Open · {0}", Short(Path.GetFileName(a.Path ?? ""))),
             "url" => T("Web · {0}", Short(a.Url)),
             "lock" => T("Lock the screen"),
+            "text" => T("Type · {0}", Short(a.Text?.Replace("\n", " ⏎ "))),
+            "obs" => "OBS · " + Name(Obs.Commands, a.Key, a.Key ?? "") + (a.Key is "scene" or "mute" && a.Value is { Length: > 0 } ov ? " · " + Short(ov, 18) : a.Key == "source" && a.Text is { Length: > 0 } os ? " · " + Short(os, 18) : ""),
+            "ha" => "Home Assistant · " + Short(a.Key, 18) + (a.Value is { Length: > 0 } he ? " · " + Short(he, 20) : ""),
             "delay" => T("Wait · {0} ms", a.Ms),
             "page" or "folder" => T("Go to page · {0}", PageName(a.Page)),
             "back" => T("Go back"),
@@ -66,6 +70,9 @@ static class ActionText
     {
         "media" => new TileAction { Type = type, Key = "playpause" },
         "delay" => new TileAction { Type = type, Ms = 300 },
+        "text" => new TileAction { Type = type, Op = "type" },
+        "obs" => new TileAction { Type = type, Key = "scene" },
+        "ha" => new TileAction { Type = type, Key = "light.toggle" },
         "setvar" => new TileAction { Type = type, Op = "set" },
         "if" => new TileAction { Type = type, Op = "eq", Steps = new(), Else = new() },
         "multi" => new TileAction { Type = type, Steps = new() },
@@ -243,6 +250,43 @@ sealed class StepDialog : DarkForm
         return cb;
     }
 
+    static readonly (string Key, string Name)[] TextModes = { ("type", T("Type it key by key")), ("paste", T("Paste it (clipboard)")) };
+
+    // Yazılabilir açılır kutu; "Listele" ile öneriler OBS/Home Assistant'tan çekilir.
+    ComboBox SuggestBox(string caption, string? value, Action<string?> set, Func<Task<List<string>>> load, bool prefill = false)
+    {
+        _fields.Controls.Add(Ui.Caption(caption));
+        var row = Ui.Row();
+        var cb = new ComboBox
+        {
+            BackColor = Ui.Field, ForeColor = Ui.Ink, FlatStyle = FlatStyle.Flat, Width = 380 - 96,
+            DropDownStyle = ComboBoxStyle.DropDown, Text = value ?? "",
+        };
+        cb.TextChanged += (_, _) => set(string.IsNullOrWhiteSpace(cb.Text) ? null : cb.Text.Trim());
+        var btn = Ui.Button(T("List"), width: 86);
+        btn.Margin = new Padding(10, 0, 0, 0);
+        async Task Fill(bool open)
+        {
+            btn.Enabled = false;
+            try
+            {
+                var items = await load();
+                var keep = cb.Text;
+                cb.Items.Clear();
+                cb.Items.AddRange(items.Cast<object>().ToArray());
+                cb.Text = keep;
+                if (open && items.Count > 0) cb.DroppedDown = true;
+            }
+            catch (Exception ex) { if (open) MessageBox.Show(this, ex.Message, caption, MessageBoxButtons.OK, MessageBoxIcon.Information); }
+            finally { if (!btn.IsDisposed) btn.Enabled = true; }
+        }
+        btn.Click += async (_, _) => await Fill(true);
+        if (prefill) _ = Fill(false);
+        row.Controls.AddRange(new Control[] { cb, btn });
+        _fields.Controls.Add(row);
+        return cb;
+    }
+
     void VarField()
     {
         _fields.Controls.Add(Ui.Caption(T("Variable")));
@@ -333,6 +377,33 @@ sealed class StepDialog : DarkForm
                 break;
             case "multi":
                 StepsButton(T("Steps"), () => a.Steps, v => a.Steps = v);
+                break;
+            case "text":
+                _fields.Controls.Add(Ui.Caption(T("Text")));
+                var body = Ui.TextBox(); body.Multiline = true; body.AcceptsReturn = true; body.ScrollBars = ScrollBars.Vertical;
+                body.Width = 380; body.Height = 110; body.Text = (a.Text ?? "").Replace("\r\n", "\n").Replace("\n", "\r\n");
+                body.TextChanged += (_, _) => a.Text = body.Text.Length == 0 ? null : body.Text.Replace("\r\n", "\n");
+                _fields.Controls.Add(body);
+                Choice(TextModes, a.Op ?? "type", v => a.Op = v, T("How"));
+                Hint(T("You can use {date}, {time}, {day} and your own variables. Pasting is faster for long text."));
+                break;
+            case "obs":
+                Choice(Obs.Commands, a.Key ?? "scene", v => { a.Key = v; Build(); }, T("Command"));
+                if (a.Key is "scene" or "mute" or "source")
+                {
+                    SuggestBox(a.Key == "mute" ? T("Audio source") : a.Key == "source" ? T("Scene (empty = current scene)") : T("Scene"),
+                        a.Value, v => a.Value = v, a.Key == "mute" ? Obs.Inputs : Obs.Scenes);
+                    if (a.Key == "source") SuggestBox(T("Source"), a.Text, v => a.Text = v, Obs.Inputs);
+                }
+                Hint(Obs.Connected
+                    ? T("OBS is connected. Its state is in {obs_scene}, {obs_recording}, {obs_streaming}.")
+                    : T("OBS isn't connected. Turn on Tools → WebSocket Server Settings in OBS, then enter it in MyDeck settings."));
+                break;
+            case "ha":
+                SuggestBox(T("Service"), a.Key, v => a.Key = v, () => Task.FromResult(HomeAssistant.Common.Select(x => x.Key).ToList()), prefill: true);
+                SuggestBox(T("Entity"), a.Value, v => a.Value = v, async () => (await HomeAssistant.EntitiesAsync()).Select(x => x.Id).ToList());
+                Field(T("Extra data (JSON, optional)"), a.Text, "{\"brightness_pct\": 50}", v => a.Text = v);
+                Hint(HomeAssistant.Configured ? T("e.g. light.toggle + light.living_room") : T("Home Assistant isn't set up. Set it up in Settings."));
                 break;
             case "lock":
                 Hint(T("Locks Windows (Win + L)."));

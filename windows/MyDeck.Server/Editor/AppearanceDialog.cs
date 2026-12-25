@@ -10,7 +10,7 @@ sealed class AppearanceDialog : DarkForm
     public Theme Result { get; private set; }
     public string? PageWallpaper { get; private set; }
 
-    sealed record Preset(string Name, string Bg, string Tile, string Border, string Text, string Sub, string Accent, string Press, int Radius, int Gap);
+    sealed record Preset(string Name, string Bg, string Tile, string Border, string Text, string Sub, string Accent, string Press, int Radius, int Gap, double? Line = null);
 
     static readonly Preset[] Presets =
     {
@@ -20,6 +20,19 @@ sealed class AppearanceDialog : DarkForm
         new(T("Graphite"), "#121316", "#1C1E22", "#2E3137", "#F1F1F2", "#9A9DA5", "#D4D8DE", "#AEB5C0", 6, 8),
         new(T("Forest"), "#06100B", "#0F1F17", "#1F3A2A", "#E6F4EA", "#86A893", "#4ADE80", "#7BEFA4", 20, 14),
         new(T("Light"), "#E9EDF3", "#FFFFFF", "#D3D9E3", "#141821", "#5B6577", "#E8304C", "#E8304C", 14, 12),
+        new(T("Pure black"), "#000000", "#101012", "#242428", "#F2F2F4", "#92929A", "#FF3D5A", "#FF3D5A", 16, 10),
+        new(T("Paper"), "#EDE3D0", "#FAF4E8", "#D9CBB2", "#3B2F24", "#75644F", "#B5532E", "#B5532E", 12, 12),
+        new(T("High contrast"), "#000000", "#161616", "#FFFFFF", "#FFFFFF", "#E6E6E6", "#FFE600", "#FFE600", 8, 12, 2.5),
+    };
+
+    static readonly (string? Key, string Name, string Tip)[] StyleRows =
+    {
+        (null, T("Classic"), T("Solid tile with a thin border.")),
+        ("flat", T("Flat"), T("One color, no border.")),
+        ("outline", T("Outline"), T("Only the border. The background shows through.")),
+        ("gloss", T("Glossy"), T("A light sheen from top to bottom.")),
+        ("shadow", T("Shadow"), T("Tiles stand out from the background. Looks best with light themes.")),
+        ("frost", T("Frosted glass"), T("Blurs the wallpaper behind the tiles. Needs an image wallpaper; it doesn't work with videos.")),
     };
 
     static readonly (string Key, string Name)[] ColorRows =
@@ -34,14 +47,17 @@ sealed class AppearanceDialog : DarkForm
     readonly Theme _t;
     readonly Dictionary<string, Button> _swatches = new();
     readonly List<Button> _presetButtons = new();
+    readonly List<Button> _styleButtons = new();
+    readonly string _configDir;
     readonly FlatSlider _radius, _gap, _dim, _glass;
     readonly Label _radiusV, _gapV, _dimV, _glassV, _wallName, _pageName;
     readonly FlatSlider _margin;
     readonly Label _marginV;
     bool _loading;
 
-    public AppearanceDialog(Theme theme, Page page)
+    public AppearanceDialog(Theme theme, Page page, string configDir)
     {
+        _configDir = configDir;
         _t = JsonSerializer.Deserialize<Theme>(JsonSerializer.Serialize(theme, Profile.Json), Profile.Json)!;
         Result = _t;
         PageWallpaper = page.Wallpaper;
@@ -58,12 +74,12 @@ sealed class AppearanceDialog : DarkForm
         var left = Ui.Stack();
         left.Location = new Point(20, 6);
         left.Controls.Add(Ui.Caption(T("Themes")));
-        var grid = new FlowLayoutPanel { Width = 350, Height = 104, Margin = new Padding(0), BackColor = Color.Transparent };
+        var grid = new FlowLayoutPanel { Width = 350, Height = 126, Margin = new Padding(0), BackColor = Color.Transparent };
         foreach (var p in Presets)
         {
             var b = new Button
             {
-                Text = p.Name, Width = 110, Height = 44, Margin = new Padding(0, 0, 6, 6), FlatStyle = FlatStyle.Flat,
+                Text = p.Name, Width = 110, Height = 36, Margin = new Padding(0, 0, 6, 6), FlatStyle = FlatStyle.Flat,
                 BackColor = Ui.ParseColor(p.Tile)!.Value, ForeColor = Ui.ParseColor(p.Text)!.Value, Cursor = Cursors.Hand,
                 Font = new Font("Segoe UI Semibold", 9f), Tag = p,
             };
@@ -74,6 +90,22 @@ sealed class AppearanceDialog : DarkForm
             grid.Controls.Add(b);
         }
         left.Controls.Add(grid);
+
+        left.Controls.Add(Ui.Caption(T("Tile style")));
+        var styles = new FlowLayoutPanel { Width = 350, Height = 76, Margin = new Padding(0), BackColor = Color.Transparent };
+        foreach (var (key, name, tip) in StyleRows)
+        {
+            var b = new Button
+            {
+                Text = name, Width = 110, Height = 32, Margin = new Padding(0, 0, 6, 6), FlatStyle = FlatStyle.Flat,
+                BackColor = Ui.Field, ForeColor = Ui.Ink, Cursor = Cursors.Hand, Tag = key ?? "",
+            };
+            b.Click += (_, _) => { _t.Style = key; Changed(); };
+            ModernButton.SharedTip.SetToolTip(b, tip);
+            _styleButtons.Add(b);
+            styles.Controls.Add(b);
+        }
+        left.Controls.Add(styles);
 
         left.Controls.Add(Ui.Caption(T("Colors")));
         foreach (var (key, name) in ColorRows)
@@ -89,6 +121,14 @@ sealed class AppearanceDialog : DarkForm
             _swatches[key] = sw;
             left.Controls.Add(row);
         }
+        var files = Ui.Row();
+        files.Margin = new Padding(0, 8, 0, 0);
+        var open = Ui.Button(T("Open theme…"), width: 150);
+        open.Click += (_, _) => OpenTheme();
+        var save = Ui.Button(T("Save theme…"), width: 150);
+        save.Click += (_, _) => SaveTheme();
+        files.Controls.AddRange(new Control[] { open, save });
+        left.Controls.Add(files);
         Controls.Add(left);
 
         var right = Ui.Stack();
@@ -177,20 +217,67 @@ sealed class AppearanceDialog : DarkForm
             b.FlatAppearance.BorderSize = on ? 3 : 1;
             b.FlatAppearance.BorderColor = on ? Ui.Cyan : Ui.ParseColor(p.Accent)!.Value;
         }
+        foreach (var b in _styleButtons)
+        {
+            var on = (string)b.Tag! == (_t.Style ?? "");
+            b.FlatAppearance.BorderSize = on ? 3 : 1;
+            b.FlatAppearance.BorderColor = on ? Ui.Cyan : Ui.Border;
+        }
         _loading = false;
     }
 
     bool Same(Preset p) =>
         Eq(p.Bg, _t.Background) && Eq(p.Tile, _t.Tile) && Eq(p.Border, _t.TileBorder) && Eq(p.Text, _t.Text) &&
-        Eq(p.Sub, _t.SubText) && Eq(p.Accent, _t.Accent) && Eq(p.Press, _t.Press) && p.Radius == _t.Radius && p.Gap == _t.Gap;
+        Eq(p.Sub, _t.SubText) && Eq(p.Accent, _t.Accent) && Eq(p.Press, _t.Press) && p.Radius == _t.Radius && p.Gap == _t.Gap && p.Line == _t.Line;
 
     static bool Eq(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
     void ApplyPreset(Preset p)
     {
         _t.Background = p.Bg; _t.Tile = p.Tile; _t.TileBorder = p.Border; _t.Text = p.Text; _t.SubText = p.Sub;
-        _t.Accent = p.Accent; _t.Press = p.Press; _t.Radius = p.Radius; _t.Gap = p.Gap;
+        _t.Accent = p.Accent; _t.Press = p.Press; _t.Radius = p.Radius; _t.Gap = p.Gap; _t.Line = p.Line;
         Changed();
+    }
+
+    static string FileFilter => T("MyDeck theme") + "|*" + ThemeFile.Extension;
+
+    void SaveTheme()
+    {
+        using var dlg = new SaveFileDialog { Title = T("Save theme"), Filter = FileFilter, FileName = T("My theme") + ThemeFile.Extension };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        var wall = false;
+        if (ThemeFile.HasWallpaper(_t))
+        {
+            var mb = new FileInfo(_t.Wallpaper!).Length / 1048576.0;
+            var a = MessageBox.Show(this, T("Include the wallpaper in the theme file? ({0}, {1} MB)", Path.GetFileName(_t.Wallpaper), mb.ToString("0.0")),
+                T("Save theme"), MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+            if (a == DialogResult.Cancel) return;
+            wall = a == DialogResult.Yes;
+        }
+        try { ThemeFile.Save(_t, dlg.FileName, wall); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, T("The theme couldn't be saved: {0}", ex.Message), T("Save theme"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
+    }
+
+    void OpenTheme()
+    {
+        using var dlg = new OpenFileDialog { Title = T("Open theme"), Filter = FileFilter };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            var n = ThemeFile.Load(dlg.FileName, _configDir);
+            _t.Background = n.Background; _t.Tile = n.Tile; _t.TileBorder = n.TileBorder; _t.Text = n.Text; _t.SubText = n.SubText;
+            _t.Accent = n.Accent; _t.Press = n.Press; _t.Radius = n.Radius; _t.Gap = n.Gap; _t.Margin = n.Margin;
+            _t.WallpaperDim = n.WallpaperDim; _t.CardGlass = n.CardGlass; _t.Style = n.Style; _t.Line = n.Line;
+            if (n.Wallpaper is not null) { _t.Wallpaper = n.Wallpaper; _wallName.Text = Describe(n.Wallpaper); }
+            Changed();
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            MessageBox.Show(this, ex.Message, T("Open theme"), MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        }
     }
 
     string Get(string key) => key switch

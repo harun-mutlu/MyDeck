@@ -45,6 +45,12 @@ static class WidgetPreview
     {
         var tile = Ui.ParseColor(th.Tile) ?? Deck.Card;
         var border = Ui.ParseColor(th.TileBorder) ?? Deck.Border;
+        if (CardPaint.Styled(th))
+        {
+            CardPaint.Fill(g, r, th, accent is { } sa ? Ui.Mix(tile, sa, k) : tile, CardAlpha);
+            CardPaint.Border(g, r, th, accent is { } sb ? Ui.Mix(border, sb, 0.75f) : border, accent is not null, false, CardAlpha);
+            return;
+        }
         using var path = Rounded(r, th.Radius);
         using (var b = new SolidBrush(Color.FromArgb(CardAlpha, accent is { } a ? Ui.Mix(tile, a, k) : tile))) g.FillPath(b, path);
         using var pen = new Pen(accent is { } a2 ? Ui.Mix(border, a2, 0.75f) : border, 1);

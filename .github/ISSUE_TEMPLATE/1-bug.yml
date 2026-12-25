@@ -1,0 +1,67 @@
+name: Something doesn't work
+description: Report a bug in the PC app or the tablet app.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for telling me. Issues are public, so please don't post passwords, keys or anything private.
+        Found a security problem? Use **Send feedback** in the main MyDeck window instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: And what did you expect? A screenshot or photo helps; you can drop it into this box.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can I make it happen?
+      placeholder: |
+        1. Open the editor
+        2. Add a clock tile
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where do you see it?
+      options:
+        - On the PC
+        - On the tablet or phone
+        - On both
+        - While connecting or pairing
+        - I'm not sure
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: MyDeck version
+      description: It's in Settings, under updates.
+      placeholder: 1.1.0
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Tablet or phone, and its Android version
+      placeholder: Samsung Galaxy Tab A, Android 11
+  - type: dropdown
+    id: windows
+    attributes:
+      label: Windows version
+      options:
+        - Windows 11
+        - Windows 10
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: >-
+        If you can, paste the last lines of server.log. In MyDeck, open Settings, click "Open data folder"
+        and look in the logs folder. It can contain your device's name, its local address and your tile names,
+        so remove what you don't want to share.
+      render: text

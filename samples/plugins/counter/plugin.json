@@ -1,0 +1,41 @@
+{
+  "id": "counter",
+  "name": "Counter",
+  "description": "Counts anything you like: cups of coffee, matches won, pages read.",
+  "version": "1.0",
+  "author": "MyDeck",
+  "data": [
+    {
+      "id": "count",
+      "name": "Current count",
+      "description": "Shows the count and how far it is from the goal.",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File counter.ps1 -Do show -Counter \"{counter}\" -Goal \"{goal}\"",
+      "seconds": 2,
+      "fields": [
+        { "id": "counter", "name": "Counter name", "default": "coffee", "hint": "Use the same name on the button" },
+        { "id": "goal", "name": "Goal", "default": "8", "hint": "A number. 0 hides the bar" }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "id": "add",
+      "name": "Add",
+      "description": "Adds to the count. Use a negative number to subtract.",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File counter.ps1 -Do add -Counter \"{counter}\" -By \"{by}\"",
+      "fields": [
+        { "id": "counter", "name": "Counter name", "default": "coffee", "hint": "Use the same name on the data tile" },
+        { "id": "by", "name": "How much", "default": "1", "hint": "e.g. 1 or -1" }
+      ]
+    },
+    {
+      "id": "reset",
+      "name": "Reset",
+      "description": "Sets the count back to 0.",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File counter.ps1 -Do reset -Counter \"{counter}\"",
+      "fields": [
+        { "id": "counter", "name": "Counter name", "default": "coffee" }
+      ]
+    }
+  ]
+}

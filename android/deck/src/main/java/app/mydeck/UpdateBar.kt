@@ -13,15 +13,13 @@ import android.view.MotionEvent
 import android.view.View
 import java.io.File
 import java.io.FileInputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.security.MessageDigest
 
 class UpdateBar(context: Context) : View(context) {
     private enum class Mode { HIDDEN, READY, DOWNLOADING, FAILED }
 
     private var mode = Mode.HIDDEN
-    private var url = ""
+    private var sha = ""
     private var progress = 0f
     private var shownAt = 0L
     private val d = resources.displayMetrics.density
@@ -40,9 +38,9 @@ class UpdateBar(context: Context) : View(context) {
         setLayerType(LAYER_TYPE_SOFTWARE, null)
     }
 
-    fun offer(newUrl: String) {
+    fun offer(sha256: String) {
         if (mode == Mode.DOWNLOADING) return
-        url = newUrl
+        sha = sha256
         setMode(Mode.READY)
     }
 
@@ -97,35 +95,19 @@ class UpdateBar(context: Context) : View(context) {
     private fun download() {
         progress = 0f
         setMode(Mode.DOWNLOADING)
-        val target = url
+        val want = sha
         Thread {
             try {
                 val file = apkFile(context)
-                val conn = URL(target).openConnection() as HttpURLConnection
-                conn.connectTimeout = 5000
-                conn.readTimeout = 15000
-                val total = conn.contentLength.toLong()
-                var done = 0L
                 var lastUi = 0L
-                conn.inputStream.use { input ->
-                    file.outputStream().use { out ->
-                        val buf = ByteArray(64 * 1024)
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            out.write(buf, 0, n)
-                            done += n
-                            val now = SystemClock.uptimeMillis()
-                            if (total > 0 && now - lastUi > 80) {
-                                lastUi = now
-                                val p = done.toFloat() / total
-                                post { progress = p; requestLayout(); invalidate() }
-                            }
-                        }
+                SecureLink.download("MyDeck.apk", file, want) { done, total ->
+                    val now = SystemClock.uptimeMillis()
+                    if (total > 0 && now - lastUi > 80) {
+                        lastUi = now
+                        val p = done.toFloat() / total
+                        post { progress = p; requestLayout(); invalidate() }
                     }
                 }
-                conn.disconnect()
-                if (total > 0 && done != total) throw IllegalStateException("eksik indirme")
                 file.setReadable(true, false)
                 post {
                     setMode(Mode.HIDDEN)

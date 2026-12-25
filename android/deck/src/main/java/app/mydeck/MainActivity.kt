@@ -75,6 +75,7 @@ class MainActivity : Activity(), Connection.Listener, DeckView.Listener {
     }
 
     override fun onDestroy() {
+        pairDialog?.dismiss()
         connection.stop()
         screen.stop()
         super.onDestroy()
@@ -137,12 +138,10 @@ class MainActivity : Activity(), Connection.Listener, DeckView.Listener {
             .put("w", w)
             .put("h", h)
             .put("density", resources.displayMetrics.density.toDouble())
-            .put("app", 2)
             .put("os", Build.VERSION.RELEASE ?: "")
             .put("sdk", Build.VERSION.SDK_INT)
             .put("lang", java.util.Locale.getDefault().language)
             .put("apk", UpdateBar.installedHash(this))
-            .put("key", prefs.getString("key", "") ?: "")
     }
 
     private val layoutFile by lazy { java.io.File(filesDir, "son-duzen.json") }
@@ -175,10 +174,6 @@ class MainActivity : Activity(), Connection.Listener, DeckView.Listener {
         } catch (_: Exception) { }
     }
 
-    override fun onKey(key: String) {
-        prefs.edit().putString("key", key).commit()
-    }
-
     private fun realMetrics(): DisplayMetrics {
         val dm = DisplayMetrics()
         @Suppress("DEPRECATION")
@@ -190,10 +185,23 @@ class MainActivity : Activity(), Connection.Listener, DeckView.Listener {
         lastState = state; lastDetail = detail
         screen.onConnected(state == Connection.State.CONNECTED)
         overlay.set(state, detail, deck.hasLayout)
+        if (state != Connection.State.PAIRING) { pairDialog?.dismiss(); pairDialog = null }
+    }
+
+    private var pairDialog: android.app.AlertDialog? = null
+
+    private fun askForget() {
+        android.app.AlertDialog.Builder(this)
+            .setTitle(I18n.t("Pair again?"))
+            .setMessage(I18n.t("Do this only if you reinstalled MyDeck or changed your computer. If you didn't, someone else on your network may be posing as your computer."))
+            .setPositiveButton(I18n.t("Pair again")) { _, _ -> connection.forgetComputer() }
+            .setNegativeButton(I18n.t("Cancel"), null)
+            .show()
     }
 
     private fun askAddress() {
-        if (lastState == Connection.State.CONNECTED) return
+        if (lastState == Connection.State.CONNECTED || lastState == Connection.State.PAIRING) return
+        if (lastState == Connection.State.WRONG_PC) { askForget(); return }
         val input = android.widget.EditText(this).apply {
             setText(connection.manualHost() ?: "")
             hint = "192.168.1.20"
@@ -215,6 +223,14 @@ class MainActivity : Activity(), Connection.Listener, DeckView.Listener {
     override fun onPairCode(code: String) {
         overlay.pairCode = code
         overlay.invalidate()
+        pairDialog?.dismiss()
+        pairDialog = android.app.AlertDialog.Builder(this)
+            .setTitle(code.take(3) + " " + code.drop(3))
+            .setMessage(I18n.t("Does the MyDeck window on your computer show the same code?"))
+            .setPositiveButton(I18n.t("Yes, the same")) { _, _ -> connection.answerPairing(true) }
+            .setNegativeButton(I18n.t("No")) { _, _ -> connection.answerPairing(false) }
+            .setCancelable(false)
+            .show()
     }
 
     override fun onLayout(layout: Layout) {
@@ -229,7 +245,7 @@ class MainActivity : Activity(), Connection.Listener, DeckView.Listener {
 
     override fun onState(states: JSONObject) = deck.applyStates(states)
 
-    override fun onUpdate(url: String) = updater.offer(url)
+    override fun onUpdate(sha256: String) = updater.offer(sha256)
 
     override fun onSlideMute(tile: DeckTile) {
         connection.send(JSONObject().put("t", "slidemute").put("tile", tile.id))
@@ -310,16 +326,18 @@ class MainActivity : Activity(), Connection.Listener, DeckView.Listener {
                 Connection.State.CONNECTING -> I18n.t("Connecting")
                 Connection.State.PAIRING -> I18n.t("Pairing code")
                 Connection.State.DENIED -> I18n.t("Pairing declined")
+                Connection.State.WRONG_PC -> I18n.t("This isn't the computer you paired with")
                 Connection.State.CONNECTED -> ""
             }
             text(c, title, 20f, Color.parseColor("#E8ECF4"), r.top + 104 * d, bold = true)
             if (state == Connection.State.PAIRING) {
-                text(c, pairCode ?: "····", 54f, Color.parseColor("#FF3D5A"), r.top + 172 * d, bold = true, spacing = 0.25f)
+                text(c, pairCode ?: "······", 46f, Color.parseColor("#FF3D5A"), r.top + 172 * d, bold = true, spacing = 0.25f)
                 text(c, I18n.t("Confirm the same code in the MyDeck window on your computer"), 13f, Color.parseColor("#8D97AB"), r.top + 214 * d)
             } else {
                 val sub = when (state) {
                     Connection.State.SEARCHING -> I18n.t("Make sure MyDeck is open on your computer and on the same Wi-Fi. Long-press to enter its address.")
                     Connection.State.DENIED -> I18n.t("Retrying in 10 seconds")
+                    Connection.State.WRONG_PC -> I18n.t("Still looking for yours. If you reinstalled MyDeck, long-press to pair again.")
                     else -> detail
                 }
                 text(c, sub, 13f, Color.parseColor("#8D97AB"), r.top + 134 * d)

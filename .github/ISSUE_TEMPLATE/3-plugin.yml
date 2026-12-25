@@ -1,0 +1,47 @@
+name: Share or request a plugin
+description: Show a plugin you wrote, or ask for one you'd use.
+title: "Plugin: "
+labels: ["plugin"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The [plugin guide](https://github.com/harun-mutlu/MyDeck/blob/main/PLUGINS.md) shows how to write one.
+        **To everyone reading:** files posted here haven't been checked. A plugin runs with your Windows permissions, so read its script before you install it.
+  - type: dropdown
+    id: type
+    attributes:
+      label: Which one is it?
+      options:
+        - I wrote a plugin and want to share it
+        - I'd like someone to write a plugin
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What does it do?
+      description: What does the tile show, or what happens when you press it? Add a screenshot if you have one.
+    validations:
+      required: true
+  - type: textarea
+    id: file
+    attributes:
+      label: The plugin
+      description: >-
+        Only if you're sharing one. Drop the .zip file here or link to its source.
+        GitHub doesn't accept .mydeckplugin files, but MyDeck installs a .zip just as well.
+  - type: textarea
+    id: needs
+    attributes:
+      label: What does it need?
+      description: Another program, Python, an account, an internet connection? Which web addresses does it contact?
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: If you're sharing a plugin
+      options:
+        - label: I wrote it, or its license lets me share it.
+        - label: There are no passwords, keys or personal paths in it.
+        - label: The source of everything it runs is included.
+        - label: It may be included in MyDeck under the MIT license.

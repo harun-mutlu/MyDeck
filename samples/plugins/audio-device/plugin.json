@@ -1,0 +1,40 @@
+{
+  "id": "audio-device",
+  "name": "Audio device",
+  "description": "Switches the default speaker or microphone, and shows which one is in use.",
+  "version": "1.0",
+  "author": "MyDeck",
+  "actions": [
+    {
+      "id": "next",
+      "name": "Next device",
+      "description": "Moves to the next active device, like headphones → speakers → headphones.",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File audio-device.ps1 -Mode next -Flow \"{flow}\"",
+      "fields": [
+        { "id": "flow", "name": "Type", "default": "out", "hint": "out = speakers, in = microphones" }
+      ]
+    },
+    {
+      "id": "set",
+      "name": "Use a device",
+      "description": "Makes the device whose name contains the text the default.",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File audio-device.ps1 -Mode set -Flow \"{flow}\" -Name \"{name}\"",
+      "fields": [
+        { "id": "name", "name": "Part of the device name", "default": "", "hint": "e.g. Headphones or Realtek" },
+        { "id": "flow", "name": "Type", "default": "out", "hint": "out = speakers, in = microphones" }
+      ]
+    }
+  ],
+  "data": [
+    {
+      "id": "current",
+      "name": "Current device",
+      "description": "Name of the default speaker or microphone.",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File audio-device.ps1 -Mode current -Flow \"{flow}\"",
+      "seconds": 5,
+      "fields": [
+        { "id": "flow", "name": "Type", "default": "out", "hint": "out = speakers, in = microphones" }
+      ]
+    }
+  ]
+}

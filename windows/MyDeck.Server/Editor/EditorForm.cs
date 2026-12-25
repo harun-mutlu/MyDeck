@@ -56,8 +56,9 @@ sealed class EditorForm : DarkForm
     readonly ModernToggle _mediaTint, _mediaControls, _mediaTimes;
 
     readonly FlowLayoutPanel _clockBox, _timerBox, _weatherBox;
+    readonly CityBox _city;
     readonly ComboBox _clockStyle, _clockZone, _timerMode, _timerPreset, _weatherView;
-    readonly ModernToggle _clockSec, _clockDate, _timerAnnounce;
+    readonly ModernToggle _clockSec, _clockDate;
     readonly ModernStepper _timerMin, _timerSec;
     readonly FlowLayoutPanel _timerLength;
 
@@ -98,6 +99,7 @@ sealed class EditorForm : DarkForm
     {
         ("", T("None")), ("keys", T("Keyboard shortcut")), ("media", T("Media and volume")), ("run", T("Open a program or file")),
         ("url", T("Open a web address")), ("lock", T("Lock the screen")), ("page", T("Go to page")), ("folder", T("Open a folder")), ("back", T("Go back")),
+        ("text", T("Type text")), ("obs", T("OBS Studio")), ("ha", T("Home Assistant")),
         ("plugin", T("Plugin")), ("multi", T("Several actions (in order)")), ("setvar", T("Set a variable")), ("if", T("Condition (if…)")),
     };
 
@@ -138,6 +140,8 @@ sealed class EditorForm : DarkForm
     static readonly (string Source, string Name)[] Sources =
     {
         ("local", T("MyDeck remembers (two actions)")), ("mute", T("Speaker muted (Windows)")), ("micmute", T("Mic muted (Windows)")),
+        ("obsrecord", T("OBS recording")), ("obsstream", T("OBS streaming")), ("obsvcam", T("OBS virtual camera")),
+        ("plugin", T("Plugin")),
     };
 
     static readonly (string Key, string Name)[] MediaKeys =
@@ -288,6 +292,8 @@ sealed class EditorForm : DarkForm
             if (_loading || _canvas.Selected is not { } t || _source.SelectedIndex < 0) return;
             PushUndo("source");
             t.Source = Sources[_source.SelectedIndex].Source;
+            t.Plugin = t.Source == "plugin" ? t.Plugin ?? FirstPluginData() : null;
+            FillPluginData(t);
             ApplyKindVisibility(t);
             _canvas.Invalidate();
             ScheduleSave();
@@ -504,7 +510,6 @@ sealed class EditorForm : DarkForm
         len.Controls.AddRange(new Control[] { _timerMin, new Label { Text = T("min"), ForeColor = Ui.Muted, AutoSize = true, Margin = new Padding(4, 8, 12, 0) },
             _timerSec, new Label { Text = T("sec"), ForeColor = Ui.Muted, AutoSize = true, Margin = new Padding(4, 8, 0, 0) } });
         _timerLength.Controls.Add(len);
-        _timerAnnounce = Box(T("Read it out when it ends"), v => Edit("timer.say", t => Tm(t).Announce = v ? null : false));
         _timerBox.Controls.Add(_timerLength);
         var timerHint = Hint(T("Tap the middle to start or pause. +1 adds a minute, ↺ resets."));
         timerHint.Height = 62;
@@ -517,8 +522,11 @@ sealed class EditorForm : DarkForm
         foreach (var (_, n) in WeatherViews) _weatherView.Items.Add(n);
         _weatherView.SelectedIndexChanged += (_, _) => { if (_weatherView.SelectedIndex >= 0) Edit("wx.view", t => W(t).View = WeatherViews[_weatherView.SelectedIndex].Key); };
         _weatherBox.Controls.Add(_weatherView);
-        var wxHint = Hint(T("Pick the city in MyDeck settings. If the text is empty, the city name is shown."));
-        _weatherBox.Controls.Add(wxHint);
+        _weatherBox.Controls.Add(Ui.Caption(T("City for all weather tiles")));
+        _city = new CityBox(server, 262);
+        _city.Picked += () => _canvas?.Invalidate();
+        _weatherBox.Controls.Add(_city);
+        _weatherBox.Controls.Add(Hint(T("If the tile's text is empty, the city name is shown.")));
         p.Controls.Add(_weatherBox);
 
         _pluginBox = Ui.Stack();
@@ -1043,7 +1051,7 @@ sealed class EditorForm : DarkForm
         var name = string.IsNullOrWhiteSpace(_page.Name) ? _page.Id : _page.Name;
         using var dlg = new SaveFileDialog
         {
-            Title = T("Share page"), Filter = "MyDeck paketi|*.mydeck", FileName = $"{name}.mydeck",
+            Title = T("Share page"), Filter = T("MyDeck package|*.mydeck"), FileName = $"{name}.mydeck",
             InitialDirectory = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
         };
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
@@ -1205,7 +1213,7 @@ sealed class EditorForm : DarkForm
         if (_page is null) return;
         var original = JsonSerializer.Deserialize<Theme>(JsonSerializer.Serialize(_profile.Theme, Profile.Json), Profile.Json)!;
         var originalPageWall = _page.Wallpaper;
-        using var dlg = new AppearanceDialog(_profile.Theme, _page);
+        using var dlg = new AppearanceDialog(_profile.Theme, _page, _server.ConfigDir);
 
         dlg.Preview += (t, pw) => { _profile.Theme = t; _page.Wallpaper = pw; _canvas.Invalidate(); };
         var ok = dlg.ShowDialog(this) == DialogResult.OK;
@@ -1368,6 +1376,7 @@ sealed class EditorForm : DarkForm
     static List<TargetItem> SliderTargets()
     {
         var list = new List<TargetItem> { new("master", T("Main volume")), new("mic", "Mikrofon"), new("tablet", T("Tablet brightness")) };
+        if (YtMusic.Running) list.Add(new(YtMusic.Target, T("YouTube Music (player volume)")));
         foreach (var app in Audio.ListApps()) list.Add(new($"app:{app}", app));
         return list;
     }
@@ -1379,7 +1388,7 @@ sealed class EditorForm : DarkForm
         var items = SliderTargets();
         var cur = t.Target ?? "master";
         if (!items.Any(i => i.Target.Equals(cur, StringComparison.OrdinalIgnoreCase)))
-            items.Add(new TargetItem(cur, cur.StartsWith("app:") ? T("{0} (closed now)", cur[4..]) : cur));
+            items.Add(new TargetItem(cur, cur.StartsWith("app:") ? T("{0} (closed now)", cur[4..]) : cur == YtMusic.Target ? T("{0} (closed now)", T("YouTube Music (player volume)")) : cur));
         _sliderTarget.Items.Clear();
         foreach (var i in items) _sliderTarget.Items.Add(i);
         _sliderTarget.SelectedIndex = items.FindIndex(i => i.Target.Equals(cur, StringComparison.OrdinalIgnoreCase));
@@ -1396,6 +1405,7 @@ sealed class EditorForm : DarkForm
         if (kind == "toggle")
         {
             t.Source ??= "local";
+            if (t.Source == "plugin" && t.Plugin is null) t.Source = "local";
             t.On ??= new TileVariant { Color = "#FF3D5A" };
         }
         if (kind == "slider")
@@ -1447,7 +1457,7 @@ sealed class EditorForm : DarkForm
                 if (first.i is not null && IsDefaultLabel(t.Label, "New tile", "Yeni kart")) t.Label = first.i.Name;
             }
         }
-        else t.Plugin = null;
+        else if (!t.UsesPluginData) t.Plugin = null;
         if (kind != "clock") t.Clock = null;
         if (kind != "timer") t.Timer = null;
         if (kind != "weather") t.Weather = null;
@@ -1486,6 +1496,23 @@ sealed class EditorForm : DarkForm
         ScheduleSave();
     }
 
+    PluginSpec FirstPluginData()
+    {
+        var first = _server.Plugins.All.Where(x => x.Enabled).SelectMany(x => x.Data.Select(i => (x, i))).FirstOrDefault();
+        return new PluginSpec { Plugin = first.x?.Id, Item = first.i?.Id };
+    }
+
+    void FillPluginData(Tile t)
+    {
+        if (!t.UsesPluginData) return;
+        var was = _loading;
+        _loading = true;
+        FillPluginChoices(_pluginData, data: true, t.Plugin);
+        if (_pluginData.SelectedItem is PluginChoice ch && t.Plugin is not null) BuildPluginFields(_pluginFields, ch.Item, t.Plugin);
+        else _pluginFields.Controls.Clear();
+        _loading = was;
+    }
+
     void SetEditOn(bool on)
     {
         _editOn = on;
@@ -1502,7 +1529,7 @@ sealed class EditorForm : DarkForm
         _systemHint.Text = T("Pressing it changes the setting in Windows. If you change it elsewhere, the tablet updates too.");
         _systemHint.Height = 46;
         var widget = kind is "clock" or "timer" or "weather" or "plugin";
-        _pluginBox.Visible = kind == "plugin";
+        _pluginBox.Visible = t.UsesPluginData;
         _clockBox.Visible = kind == "clock";
         _timerBox.Visible = kind == "timer";
         _timerLength.Visible = kind == "timer" && t.Timer?.Mode != "stopwatch";
@@ -1818,14 +1845,9 @@ sealed class EditorForm : DarkForm
             var sec = t.Timer?.Seconds ?? 300;
             _timerMin.Value = Math.Min(1440, sec / 60); _timerSec.Value = sec % 60;
             _timerPreset.SelectedIndex = 0;
-            _timerAnnounce.Checked = t.Timer?.Announce ?? true;
         }
-        if (t.Kind == "plugin")
-        {
-            FillPluginChoices(_pluginData, data: true, t.Plugin);
-            if (_pluginData.SelectedItem is PluginChoice ch && t.Plugin is not null) BuildPluginFields(_pluginFields, ch.Item, t.Plugin);
-            else _pluginFields.Controls.Clear();
-        }
+        FillPluginData(t);
+        if (t.Kind == "weather") _city.ShowSaved();
         if (t.Kind == "weather")
             _weatherView.SelectedIndex = Math.Max(0, Array.FindIndex(WeatherViews, x => x.Key == (t.Weather?.View ?? (t.W >= 2 && t.H >= 2 ? "hours" : "now"))));
         ApplyKindVisibility(t);
@@ -1891,7 +1913,7 @@ sealed class EditorForm : DarkForm
         var na = type.Length == 0 ? null : new TileAction { Type = type };
         SetVAction(t, na);
         if (type == "media") na!.Key = "playpause";
-        if (type is "multi" or "setvar" or "if") { na = ActionText.NewStep(type); SetVAction(t, na); }
+        if (type is "multi" or "setvar" or "if" or "text" or "obs" or "ha") { na = ActionText.NewStep(type); SetVAction(t, na); }
         if (type == "plugin")
         {
             var first = _server.Plugins.All.Where(x => x.Enabled).SelectMany(x => x.Actions.Select(i => (x, i))).FirstOrDefault();
@@ -1957,7 +1979,7 @@ sealed class EditorForm : DarkForm
                 if (_pluginAct.Items.Count == 0) _actionPanel.Controls.Add(Hint(T("No plugin with actions is turned on.")));
                 else if (_pluginAct.SelectedItem is PluginChoice pd && pd.Item.Description is { Length: > 0 } desc) _actionPanel.Controls.Add(Hint(desc));
                 break;
-            case "multi" or "setvar" or "if":
+            case "multi" or "setvar" or "if" or "text" or "obs" or "ha":
                 var summary = new Label
                 {
                     Text = ActionText.Describe(a, _profile), ForeColor = Ui.Ink, Width = 260, Height = 40,
@@ -1970,6 +1992,9 @@ sealed class EditorForm : DarkForm
                 {
                     "multi" => T("Steps run in order. You can add waits, conditions and variables."),
                     "setvar" => T("Show the variable on a tile as {name}, or use it in conditions and events."),
+                    "text" => T("Types the text into the window in front. {date}, {time} and your variables are filled in."),
+                    "obs" => Obs.Connected ? T("OBS is connected.") : T("OBS isn't connected. Set it up in Settings."),
+                    "ha" => HomeAssistant.Configured ? T("Calls a Home Assistant service.") : T("Home Assistant isn't set up. Set it up in Settings."),
                     _ => T("If the condition holds, the “If true” steps run; otherwise the “Otherwise” steps."),
                 }));
                 break;

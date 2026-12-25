@@ -50,6 +50,7 @@ public static class Audio
 
     public static float? GetVolume(string target)
     {
+        if (target == YtMusic.Target) return YtMusic.GetVolume();
         lock (Gate)
         {
             try
@@ -73,6 +74,7 @@ public static class Audio
 
     public static void SetVolume(string target, float value)
     {
+        if (target == YtMusic.Target) { YtMusic.SetVolume(value); return; }
         value = Math.Clamp(value, 0f, 1f);
         lock (Gate)
         {
@@ -90,6 +92,7 @@ public static class Audio
 
     public static bool? GetMuteOf(string target)
     {
+        if (target == YtMusic.Target) return YtMusic.GetMute();
         if (target == "master") return GetMute(false);
         if (target == "mic") return GetMute(true);
         if (!target.StartsWith("app:")) return null;
@@ -103,6 +106,7 @@ public static class Audio
 
     public static void SetMuteOf(string target, bool mute)
     {
+        if (target == YtMusic.Target) { YtMusic.SetMute(mute); return; }
         if (target == "master") { SetMute(false, mute); return; }
         if (target == "mic") { SetMute(true, mute); return; }
         if (!target.StartsWith("app:")) return;

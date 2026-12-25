@@ -3,6 +3,7 @@ out/
 dist/
 logs/
 config/
+/plugins/
 .gradle/
 android/.gradle/
 android/build/

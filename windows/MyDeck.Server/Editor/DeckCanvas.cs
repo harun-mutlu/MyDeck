@@ -140,6 +140,8 @@ sealed class DeckCanvas : Control
             g.FillRectangle(dim, 0, 0, Device.Width, Device.Height);
         }
         _cardAlpha = _wallOn ? Math.Clamp((int)((1 - Math.Clamp(th.CardGlass, 0, 80) / 100f) * 255), 40, 255) : 255;
+        var still = _wallOn && !Assets.IsVideo(wallPath!) ? Server?.Assets.Poster(wallPath, Device.Width, Device.Height) : null;
+        _cardAlpha = CardPaint.Begin(th, _wallOn, still, Device, _cardAlpha);
         LivePreview.CardAlpha = MediaPreview.CardAlpha = WidgetPreview.CardAlpha = _cardAlpha;
 
         if (!PlayMode)
@@ -152,6 +154,7 @@ sealed class DeckCanvas : Control
                     g.DrawPath(dash, path);
                 }
 
+        if (th.Style == "shadow") CardPaint.Shadows(g, Page.Tiles.Select(t => CellRect(Page, t.X, t.Y, t.W, t.H)), th);
         foreach (var t in Page.Tiles) DrawTile(g, t, th, s);
 
         if (PlayMode)
@@ -216,7 +219,9 @@ sealed class DeckCanvas : Control
         using (var fb = new SolidBrush(Color.FromArgb(_cardAlpha, fill)))
         using (var pen = new Pen(Color.FromArgb(_cardAlpha < 255 ? Math.Min(255, 90 + (int)(_cardAlpha * 0.6f)) : 255, border), 1))
         {
-            g.FillPath(fb, path);
+            var styled = CardPaint.Styled(th);
+            if (styled) CardPaint.Fill(g, r, th, fill, _cardAlpha, own: t.Background is not null);
+            else g.FillPath(fb, path);
             if (gifBg && GifFrame(gif!, (int)r.Width, (int)r.Height, true) is { } frame)
             {
                 var st = g.Save();
@@ -224,7 +229,12 @@ sealed class DeckCanvas : Control
                 g.DrawImage(frame, r);
                 g.Restore(st);
             }
-            g.DrawPath(pen, path);
+            if (styled)
+            {
+                var press = isOn && accent is null ? Ui.ParseColor(th.Press) : null;
+                CardPaint.Border(g, r, th, press is { } pc ? Ui.Mix(border, pc, 0.75f) : border, accent is not null || press is not null, isOn, _cardAlpha);
+            }
+            else g.DrawPath(pen, path);
         }
 
         var hasText = !string.IsNullOrWhiteSpace(label);
@@ -244,7 +254,8 @@ sealed class DeckCanvas : Control
         using var labelFont = new Font("Segoe UI Semibold", labelSize, GraphicsUnit.Pixel);
         using var subFont = new Font("Segoe UI", labelSize * 0.8f, GraphicsUnit.Pixel);
         using var textBrush = new SolidBrush(textColor);
-        using var subBrush = new SolidBrush(accent is { } ac ? Ui.Mix(Deck.Muted, ac, 0.45f) : Deck.Muted);
+        var muted0 = Ui.ParseColor(th.SubText) ?? Deck.Muted;
+        using var subBrush = new SolidBrush(accent is { } ac ? Ui.Mix(muted0, ac, 0.45f) : muted0);
         var fmt = new StringFormat { Alignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
 
         if (t.Kind == "slider")
@@ -273,7 +284,7 @@ sealed class DeckCanvas : Control
             if (_slideTile == t && _slideValue is { } sv) { level = sv; muted = false; }
             var ratio = (float)Math.Clamp(level ?? 0, 0, 1);
             var red = Deck.Accent;
-            using (var tp = Rounded(track, rad)) using (var tb = new SolidBrush(Ui.Mix(tile, bg(th), 0.55f))) g.FillPath(tb, tp);
+            using (var tp = Rounded(track, rad)) using (var tb = new SolidBrush(CardPaint.Styled(th) ? Color.FromArgb(36, textColor) : Ui.Mix(tile, bg(th), 0.55f))) g.FillPath(tb, tp);
             var fillR = vertical
                 ? new RectangleF(track.Left, track.Bottom - track.Height * ratio, track.Width, track.Height * ratio)
                 : new RectangleF(track.Left, track.Top, track.Width * ratio, track.Height);
@@ -491,7 +502,7 @@ sealed class DeckCanvas : Control
 
     void SlideTo(Tile t, PointF d, bool final)
     {
-        _slideValue = SlideValueAt(t, d);
+        _slideValue = DeckServer.SnapSlider(SlideValueAt(t, d));
         Invalidate();
         var now = Environment.TickCount64;
         if (final || now - _slideSentAt > 40) { _slideSentAt = now; Slid?.Invoke(t, _slideValue.Value); }

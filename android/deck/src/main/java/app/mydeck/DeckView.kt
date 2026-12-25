@@ -59,15 +59,26 @@ class DeckView(context: Context) : View(context) {
     private val subPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.DEFAULT }
     private val rect = RectF()
     private val src = Rect()
-    private val live = LiveRenderer(density)
-    private val media = MediaRenderer(density)
+    private val cards = CardPainter(density)
+    private val live = LiveRenderer(density, cards)
+    private val media = MediaRenderer(density, cards)
     private var mediaDown: DeckTile? = null
-    private val widgets = WidgetRenderer(density, context)
+    private val widgets = WidgetRenderer(density, context, cards)
     private var timerDown: DeckTile? = null
     private val pulseRect = RectF()
 
     var wallBitmap: Bitmap? = null
-        set(v) { field = v; invalidate() }
+        private set
+    private var frostName: String? = null
+
+    fun setWall(b: Bitmap?, name: String?, frost: Bitmap?) {
+        wallBitmap = b
+        frostName = if (frost != null) name else null
+        cards.setFrost(frost)
+        if (layout?.theme?.style == "frost") recycleLayers()
+        invalidate()
+    }
+
     var videoWall = false
         set(v) { field = v; invalidate() }
 
@@ -165,8 +176,11 @@ class DeckView(context: Context) : View(context) {
 
     private fun wallFor(page: DeckPage?): Wall? = page?.wall ?: layout?.theme?.wall
 
-    private fun cardAlpha(page: DeckPage, th: Theme): Int =
-        if (wallFor(page) != null) ((1f - th.glass) * 255).toInt().coerceIn(40, 255) else 255
+    private fun cardAlpha(page: DeckPage, th: Theme): Int {
+        val w = wallFor(page)
+        val base = if (w != null) ((1f - th.glass) * 255).toInt().coerceIn(40, 255) else 255
+        return cards.begin(th, w != null, w != null && w.name == frostName, width, height, base)
+    }
 
     private var reportedPage: String? = null
 
@@ -282,6 +296,8 @@ class DeckView(context: Context) : View(context) {
             val layer = layers[page.id] ?: continue
             val t = page.tiles.firstOrNull { it.id == tileId } ?: continue
             if (t.gif != null) continue
+            // Gölge kartın dışına taşar, tek kart silinip çizilemez.
+            if (l.theme.style == "shadow") { layers.remove(page.id)?.recycle(); continue }
             val c = Canvas(layer)
             tileRect(t, page, l.theme, rect)
             c.drawRect(rect.left - 2, rect.top - 2, rect.right + 2, rect.bottom + 2, clearPaint)
@@ -343,6 +359,8 @@ class DeckView(context: Context) : View(context) {
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
 
+        if (l.theme.style == "shadow")
+            cards.shadows(c, page.tiles.map { t -> RectF().also { tileRect(t, page, l.theme, it) } }, l.theme)
         for (t in page.tiles) if (t.gif == null) drawTile(c, t, page, l.theme)
         drawPageDots(c, page, l)
         layers[page.id] = bmp
@@ -362,10 +380,12 @@ class DeckView(context: Context) : View(context) {
         tileRect(t, page, th, rect)
         val isOn = t.kind == "toggle" && toggles[t.id] == true
         val alpha = cardAlpha(page, th)
+        val styled = CardPainter.styled(th)
         labelPaint.clearShadowLayer(); subPaint.clearShadowLayer()
         if (t.media != null) return
         if (t.widget) return
         if (t.live != null) {
+            if (styled) { cards.fill(c, rect, th, t.bg ?: th.tile, alpha, own = t.bg != null); return }
             fill.color = t.bg ?: th.tile
             fill.alpha = alpha
             c.drawRoundRect(rect, th.radius, th.radius, fill)
@@ -377,9 +397,12 @@ class DeckView(context: Context) : View(context) {
         val label = variant?.label ?: t.label
         val subText = variant?.sub ?: t.sub
         fill.color = t.bg ?: if (accent != null) mix(th.tile, accent, 0.14f) else th.tile
-        fill.alpha = alpha
-        c.drawRoundRect(rect, th.radius, th.radius, fill)
-        fill.alpha = 255
+        if (styled) cards.fill(c, rect, th, fill.color, alpha, own = t.bg != null)
+        else {
+            fill.alpha = alpha
+            c.drawRoundRect(rect, th.radius, th.radius, fill)
+            fill.alpha = 255
+        }
         val gifBg = t.gif?.fill == "bg" && gifFrame != null && !gifFrame.isRecycled
         if (gifBg) {
             val sh = BitmapShader(gifFrame!!, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
@@ -396,9 +419,12 @@ class DeckView(context: Context) : View(context) {
         }
         stroke.strokeWidth = max(1f, density)
         stroke.color = if (accent != null) mix(th.border, accent, 0.75f) else th.border
-        if (alpha < 255) stroke.alpha = (90 + alpha * 0.6f).toInt().coerceAtMost(255)
-        c.drawRoundRect(rect, th.radius, th.radius, stroke)
-        stroke.alpha = 255
+        if (styled) cards.border(c, rect, th, stroke.color, accent != null, isOn, alpha)
+        else {
+            if (alpha < 255) stroke.alpha = (90 + alpha * 0.6f).toInt().coerceAtMost(255)
+            c.drawRoundRect(rect, th.radius, th.radius, stroke)
+            stroke.alpha = 255
+        }
 
         val w = rect.width()
         val h = rect.height()
@@ -478,7 +504,7 @@ class DeckView(context: Context) : View(context) {
             val v = values[t.id] ?: -1f
             val tr = g.track
             val radius = min(min(tr.width(), tr.height()) / 2f, 12 * density)
-            fill.color = mix(th.tile, th.bg, 0.55f)
+            fill.color = if (CardPainter.styled(th)) CardPainter.withAlpha(th.text, 0.14f) else mix(th.tile, th.bg, 0.55f)
             c.drawRoundRect(tr, radius, radius, fill)
             val muted = mutes[t.id] == true
             if (v >= 0f) {
@@ -614,7 +640,9 @@ class DeckView(context: Context) : View(context) {
         tileRect(t, page, th, rect)
         val labelSize = (min(rect.height() * 0.13f, rect.width() * 0.12f)).coerceIn(10f * density, 17f * density)
         val g = sliderGeom(t, rect, labelSize)
-        val v = (if (g.vertical) (g.track.bottom - y) / g.track.height() else (x - g.track.left) / g.track.width()).coerceIn(0f, 1f)
+        val raw = (if (g.vertical) (g.track.bottom - y) / g.track.height() else (x - g.track.left) / g.track.width()).coerceIn(0f, 1f)
+        // 2% steps, same as the PC side.
+        val v = Math.round(raw * 50f) / 50f
         val now = SystemClock.uptimeMillis()
         values[t.id] = v
         lastLocal[t.id] = now

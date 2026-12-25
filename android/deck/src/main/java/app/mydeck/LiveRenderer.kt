@@ -16,7 +16,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
-class LiveRenderer(private val d: Float) {
+class LiveRenderer(private val d: Float, private val cards: CardPainter) {
     companion object {
         val KINDS = setOf("graph", "ring", "gauge", "net", "procs")
         private val TR: Locale get() = if (I18n.lang == "tr") Locale("tr", "TR") else Locale.US
@@ -53,7 +53,8 @@ class LiveRenderer(private val d: Float) {
         sub = th.sub; ink = th.text; bg = th.bg
         track = withAlpha(th.sub, 0.10f)
         grid = withAlpha(th.sub, 0.09f)
-        val glass = alpha < 255
+        val styled = CardPainter.styled(th)
+        val glass = alpha < 255 || styled
         c.save()
         if (glass) {
             mask.reset()
@@ -68,6 +69,7 @@ class LiveRenderer(private val d: Float) {
             "procs" -> procs(c, t, r)
         }
         c.restore()
+        if (styled) { cards.border(c, r, th, th.border, false, false, alpha); return }
         if (glass) {
             stroke.pathEffect = null
             stroke.strokeWidth = max(1f, d)

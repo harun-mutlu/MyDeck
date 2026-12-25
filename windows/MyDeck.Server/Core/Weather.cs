@@ -16,7 +16,12 @@ public sealed class WeatherWatcher : IDisposable
         _timer = new System.Threading.Timer(_ => _ = Poll(), null, 1000, 15 * 60_000);
     }
 
-    public void Refresh() => _timer.Change(0, 15 * 60_000);
+    const int Every = 15 * 60_000, Retry = 60_000;
+    bool _failing;
+    public event Action<string>? Warn;
+
+    /// <summary>Şehir değişince eski şehrin havası kartta kalmasın diye hemen yeniden okur.</summary>
+    public void Refresh() => _timer.Change(0, Every);
 
     async Task Poll()
     {
@@ -32,11 +37,19 @@ public sealed class WeatherWatcher : IDisposable
                       "&timezone=auto&forecast_days=2";
             var root = JsonNode.Parse(await Http.GetStringAsync(url));
             if (root is null) return;
-            var data = Build(root, s.WeatherCity ?? "");
+            var now = AppSettings.Current;
+            if (now.WeatherLat != lat || now.WeatherLon != lon) return; // beklerken şehir değişti
+            var data = Build(root, now.WeatherCity ?? "");
             Current = data;
+            _failing = false;
             Changed?.Invoke(data);
         }
-        catch { }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException or InvalidOperationException or NullReferenceException)
+        {
+            if (!_failing) Warn?.Invoke(T("Couldn't get the weather, trying again every minute: {0}", ex.Message));
+            _failing = true;
+            try { _timer.Change(Retry, Every); } catch (ObjectDisposedException) { }
+        }
     }
 
     static JsonObject Build(JsonNode root, string place)
@@ -126,29 +139,15 @@ public sealed class WeatherWatcher : IDisposable
         45 or 48 => T("Fog"),
         51 or 53 or 55 => T("Drizzle"),
         56 or 57 or 66 or 67 => T("Freezing rain"),
-        61 or 63 or 80 or 81 => T("Rain"),
+        61 or 80 => T("Light rain"),
+        63 or 81 => T("Rain"),
         65 or 82 => T("Heavy rain"),
-        71 or 73 or 75 or 77 or 85 or 86 => T("Snow"),
+        71 or 77 or 85 => T("Light snow"),
+        73 => T("Snow"),
+        75 or 86 => T("Heavy snow"),
         95 or 96 or 99 => T("Thunderstorm"),
         _ => "",
     };
-
-    public sealed record Place(string Name, string Detail, double Lat, double Lon);
-
-    public static async Task<List<Place>> Search(string name)
-    {
-        var url = "https://geocoding-api.open-meteo.com/v1/search?count=6&format=json&language=" + L.Lang + "&name=" + Uri.EscapeDataString(name);
-        var root = JsonNode.Parse(await Http.GetStringAsync(url));
-        var list = new List<Place>();
-        if (root?["results"] is JsonArray arr)
-            foreach (var r in arr)
-            {
-                if (r is null) continue;
-                var detail = string.Join(", ", new[] { r["admin1"]?.GetValue<string>(), r["country"]?.GetValue<string>() }.Where(x => !string.IsNullOrEmpty(x)));
-                list.Add(new Place(r["name"]?.GetValue<string>() ?? "", detail, r["latitude"]!.GetValue<double>(), r["longitude"]!.GetValue<double>()));
-            }
-        return list;
-    }
 
     public void Dispose()
     {

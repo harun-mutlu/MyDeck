@@ -1,0 +1,34 @@
+{
+  "id": "theme",
+  "name": "Light / dark mode",
+  "description": "Switches Windows and apps between light and dark mode, and shows the current one.",
+  "version": "1.0",
+  "author": "MyDeck",
+  "actions": [
+    {
+      "id": "toggle",
+      "name": "Light ↔ dark",
+      "description": "Switches to the other mode.",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File theme.ps1 -Mode toggle"
+    },
+    {
+      "id": "dark",
+      "name": "Dark mode",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File theme.ps1 -Mode dark"
+    },
+    {
+      "id": "light",
+      "name": "Light mode",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File theme.ps1 -Mode light"
+    }
+  ],
+  "data": [
+    {
+      "id": "current",
+      "name": "Current mode",
+      "description": "Shows Light or Dark.",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File theme.ps1 -Mode current",
+      "seconds": 10
+    }
+  ]
+}

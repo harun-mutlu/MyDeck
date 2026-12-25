@@ -21,12 +21,12 @@ class WallPlayer(context: Context, private val deck: DeckView) : SurfaceHolder.C
 
     fun show(w: Wall?) {
         current = w?.name
-        if (w == null) { stopVideo(); deck.wallBitmap = null; deck.videoWall = false; return }
+        if (w == null) { stopVideo(); deck.setWall(null, null, null); deck.videoWall = false; return }
         val want = w.name
         AssetCache.get(w.url, w.name) { file ->
             if (current != want || file == null) return@get
             if (w.type == "video") {
-                deck.wallBitmap = null
+                deck.setWall(null, null, null)
                 videoFile = file
                 surface.visibility = View.VISIBLE
                 startVideo()
@@ -35,11 +35,12 @@ class WallPlayer(context: Context, private val deck: DeckView) : SurfaceHolder.C
                 Thread {
                     val o = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
                     val b = try { BitmapFactory.decodeFile(file.absolutePath, o) } catch (_: Throwable) { null }
+                    val frost = b?.let { CardPainter.blurred(it) }
                     deck.post {
                         if (current != want) { b?.recycle(); return@post }
                         val old = deck.wallBitmap
                         deck.videoWall = false
-                        deck.wallBitmap = b
+                        deck.setWall(b, want, frost)
                         if (old != null && old !== b) old.recycle()
                     }
                 }.start()

@@ -1,0 +1,41 @@
+{
+  "id": "spotify",
+  "name": "Spotify",
+  "description": "Controls the Spotify desktop app, even while another app is playing. No account or Premium needed.",
+  "version": "1.0",
+  "author": "MyDeck",
+  "actions": [
+    {
+      "id": "playpause",
+      "name": "Play / pause",
+      "description": "Only Spotify reacts, unlike the media keys. Opens Spotify if it isn't running.",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File spotify.ps1 -Do playpause"
+    },
+    {
+      "id": "next",
+      "name": "Next song",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File spotify.ps1 -Do next"
+    },
+    {
+      "id": "previous",
+      "name": "Previous song",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File spotify.ps1 -Do previous"
+    },
+    {
+      "id": "open",
+      "name": "Open a playlist, album or artist",
+      "description": "Shows it in Spotify. Leave the link empty to open Liked Songs.",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File spotify.ps1 -Do open -Link \"{link}\"",
+      "fields": [ { "id": "link", "name": "Spotify link", "default": "", "hint": "In Spotify: Share → Copy link" } ]
+    }
+  ],
+  "data": [
+    {
+      "id": "now",
+      "name": "Now playing",
+      "description": "Song and artist. Set the tile's press action to “Play / pause” to control it too.",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File spotify.ps1 -Do now",
+      "seconds": 5
+    }
+  ]
+}

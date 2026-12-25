@@ -41,6 +41,7 @@ public sealed class Profile
     public void Validate()
     {
         if (Pages.Count == 0) throw new InvalidDataException(T("The profile has no pages."));
+        Theme.Normalize();
         var ids = new HashSet<string>();
         foreach (var page in Pages)
         {
@@ -64,7 +65,7 @@ public sealed class Profile
                 if (t.Kind == "clock") t.Clock ??= new ClockSpec();
                 if (t.Kind == "timer") { t.Timer ??= new TimerSpec(); t.Timer.Seconds = Math.Clamp(t.Timer.Seconds, 5, 24 * 3600); }
                 if (t.Kind == "weather") t.Weather ??= new WeatherSpec();
-                if (t.Kind == "plugin") t.Plugin ??= new PluginSpec();
+                if (t.UsesPluginData) t.Plugin ??= new PluginSpec();
                 if (t.IsLive)
                 {
                     t.Live ??= new LiveSpec();
@@ -128,6 +129,20 @@ public sealed class Theme
     public int WallpaperDim { get; set; } = 20;
 
     public int CardGlass { get; set; } = 40;
+
+    // Kart stili; boşsa klasik görünüm.
+    public string? Style { get; set; }
+
+    // Çerçeve kalınlığı; boşsa 1.
+    public double? Line { get; set; }
+
+    public static readonly string[] Styles = { "flat", "outline", "gloss", "shadow", "frost" };
+
+    public void Normalize()
+    {
+        if (Style is not null && !Styles.Contains(Style)) Style = null;
+        if (Line is { } l) Line = double.IsFinite(l) && l > 1 ? Math.Min(l, 5) : null;
+    }
 }
 
 public sealed class Page
@@ -191,6 +206,9 @@ public sealed class Tile
 
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsLive => Kind is "graph" or "ring" or "gauge" or "net" or "procs";
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool UsesPluginData => Kind == "plugin" || (Kind == "toggle" && Source == "plugin");
 }
 
 public sealed class LiveSpec
@@ -227,7 +245,6 @@ public sealed class TimerSpec
 
     public int Seconds { get; set; } = 300;
 
-    public bool? Announce { get; set; }
 }
 
 public sealed class WeatherSpec

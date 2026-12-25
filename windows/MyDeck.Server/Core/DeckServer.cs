@@ -1,7 +1,10 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Net.NetworkInformation;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Authentication;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -17,7 +20,6 @@ public sealed class DeckServer : IDisposable
     public string Root { get; }
     public string ConfigDir => Path.Combine(Root, "config");
     public string ProfilePath => Path.Combine(ConfigDir, "profile.json");
-    string DevicesPath => Path.Combine(ConfigDir, "devices.json");
     string? _apkPath;
     string ApkPath => _apkPath ??= FindApk();
 
@@ -31,7 +33,7 @@ public sealed class DeckServer : IDisposable
     public event Action<string, LogKind>? Log;
     public event Action? ClientsChanged;
 
-    public Func<string, string, Task<bool>>? ConfirmPairing;
+    public Func<string, string, CancellationToken, Task<bool>>? ConfirmPairing;
 
     readonly CancellationTokenSource _cts = new();
     readonly ConcurrentDictionary<Client, byte> _clients = new();
@@ -42,6 +44,8 @@ public sealed class DeckServer : IDisposable
     System.Threading.Timer? _apkTimer;
     System.Threading.Timer? _reloadTimer;
     TcpListener? _tcp, _http;
+    Identity? _identity;
+    readonly TabletStore _tablets;
 
     readonly ConcurrentDictionary<string, bool> _local = new();
     readonly ConcurrentDictionary<string, string> _lastSent = new();
@@ -65,6 +69,7 @@ public sealed class DeckServer : IDisposable
         Assets.Log += (t, k) => Log?.Invoke(t, k);
         Assets.Ready += () => { foreach (var c in _clients.Keys.Where(c => c.Paired)) SendLayout(c); };
         Directory.CreateDirectory(ConfigDir);
+        _tablets = new TabletStore(ConfigDir);
         if (!File.Exists(ProfilePath)) DefaultProfile.Create().Save(ProfilePath);
         _profile = Profile.Load(ProfilePath);
         Vars = new Variables(ConfigDir);
@@ -72,6 +77,10 @@ public sealed class DeckServer : IDisposable
         Vars.Changed += OnVarChanged;
         Actions.Vars = Vars;
         Actions.GoTo = GoToAll;
+        Obs.Vars = Vars;
+        Obs.Changed += PushStateChanges;
+        Obs.Log += m => Log?.Invoke(m, LogKind.Good);
+        Obs.Start();
         Sensors.NeedProcesses = HasKind(_profile, "procs");
         Sensors.Sampled += OnSampled;
         Media.SetKeys(MediaKeys(_profile));
@@ -83,6 +92,7 @@ public sealed class DeckServer : IDisposable
         Plugins.SetJobs(_profile);
         Plugins.ValueChanged += OnPluginValue;
         Backup.AutoDaily(ConfigDir, ProfilePath);
+        Weather.Warn += m => Log?.Invoke(m, LogKind.Warn);
         Weather.Changed += wx =>
         {
             Profile p; lock (_profileLock) p = _profile;
@@ -145,6 +155,8 @@ public sealed class DeckServer : IDisposable
 
     public void Start()
     {
+        try { _identity = Identity.LoadOrCreate(ConfigDir, m => Log?.Invoke(m, LogKind.Warn)); }
+        catch (Exception ex) { Log?.Invoke(T("Couldn't set up the secure connection: {0}", ex.Message), LogKind.Error); }
         _ = Task.Run(DiscoveryLoop);
         _ = Task.Run(AnnounceLoop);
         _ = Task.Run(TcpLoop);
@@ -243,7 +255,10 @@ public sealed class DeckServer : IDisposable
     {
         public required TcpClient Tcp;
         public required StreamWriter Writer;
+        public required LineReader Reader;
         public readonly object WriteLock = new();
+        public Task<JsonNode?>? Pending;
+        public bool Legacy;
         public string Id = "", Name = "Tablet";
         public int Width = 1024, Height = 600;
         public float Density = 1f;
@@ -261,47 +276,99 @@ public sealed class DeckServer : IDisposable
 
     async Task HandleClient(TcpClient tc)
     {
+        using var _ = tc;
         tc.NoDelay = true;
-        var stream = tc.GetStream();
-        var reader = new StreamReader(stream, new UTF8Encoding(false));
-        var c = new Client
+        try
         {
-            Tcp = tc,
-            Writer = new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" },
-            Address = (tc.Client.RemoteEndPoint as IPEndPoint)?.Address.ToString() ?? "?",
-            LocalAddress = (tc.Client.LocalEndPoint as IPEndPoint)?.Address.MapToIPv4().ToString() ?? "",
-        };
+            using var hurry = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+            hurry.CancelAfter(TimeSpan.FromSeconds(10));
+            var first = new byte[1];
+            if (await tc.Client.ReceiveAsync(first, SocketFlags.Peek, hurry.Token) == 0) return;
+            // Şifreli bağlantı her zaman 0x16 ile başlar. Gerisi ya eski tablet uygulaması ya da bizi ilgilendirmeyen biri.
+            if (first[0] != 0x16) { await LegacyClient(tc); return; }
+            if (_identity is null) return;
+
+            await using var tls = new SslStream(tc.GetStream());
+            await tls.AuthenticateAsServerAsync(_identity.Tls, hurry.Token);
+            var c = NewClient(tc, tls);
+            var msg = await Next(c, hurry.Token);
+            switch (msg?["t"]?.GetValue<string>())
+            {
+                case "get": await ServeFile(c, tls, msg); break;
+                case "hello": await Session(c, msg); break;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException or SocketException or ObjectDisposedException
+            or AuthenticationException or JsonException or InvalidOperationException or FormatException) { }
+    }
+
+    static Client NewClient(TcpClient tc, Stream stream) => new()
+    {
+        Tcp = tc,
+        Reader = new LineReader(stream),
+        Writer = new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" },
+        Address = (tc.Client.RemoteEndPoint as IPEndPoint)?.Address.MapToIPv4().ToString() ?? "?",
+        LocalAddress = (tc.Client.LocalEndPoint as IPEndPoint)?.Address.MapToIPv4().ToString() ?? "",
+    };
+
+    static async Task<JsonNode?> Next(Client c, CancellationToken ct)
+    {
+        if (c.Pending is { } p) { c.Pending = null; return await p; }
+        while (await c.Reader.ReadLineAsync(ct) is { } line)
+            try { if (JsonNode.Parse(line) is JsonObject o) return o; } catch (JsonException) { }
+        return null;
+    }
+
+    void Pong(Client c, JsonNode msg) => Send(c, new JsonObject { ["t"] = "pong", ["n"] = msg["n"]?.DeepClone() });
+
+    // 1.0.x tablet uygulaması şifreli konuşamaz. Ona yalnızca güncelleme önerilir; bastığı kart çalışmaz, bilgi de gitmez.
+    async Task LegacyClient(TcpClient tc)
+    {
+        var c = NewClient(tc, tc.GetStream());
+        c.Legacy = true;
         _clients[c] = 0;
         try
         {
-            string? line;
-            while ((line = await reader.ReadLineAsync(_cts.Token)) is not null)
-            {
-                JsonNode? msg;
-                try { msg = JsonNode.Parse(line); } catch (JsonException) { continue; }
-                var type = msg?["t"]?.GetValue<string>();
-                switch (type)
+            while (await Next(c, _cts.Token) is { } msg)
+                switch (msg["t"]?.GetValue<string>())
                 {
-                    case "hello": await OnHello(c, msg!); break;
-                    case "ping": Send(c, new JsonObject { ["t"] = "pong", ["n"] = msg!["n"]?.DeepClone() }); break;
-                    case "press" when c.Paired: OnPress(c, msg!); break;
-                    case "slide" when c.Paired: OnSlide(msg!); break;
-                    case "slidemute" when c.Paired: OnSlideMute(c, msg!); break;
-                    case "media" when c.Paired: OnMediaCommand(msg!); break;
-                    case "timerdone" when c.Paired: OnTimerDone(msg!); break;
-                    case "page" when c.Paired:
-                        c.Page = msg!["id"]?.GetValue<string>();
+                    case "hello":
+                        ReadDevice(c, msg);
+                        Log?.Invoke(T("{0} ({1}) has an old MyDeck app and has to be updated", c.Name, c.Address), LogKind.Warn);
+                        Send(c, new JsonObject { ["t"] = "toast", ["text"] = T("Update MyDeck on this tablet to connect.") });
+                        OfferUpdate(c);
+                        break;
+                    case "ping": Pong(c, msg); break;
+                }
+        }
+        finally { _clients.TryRemove(c, out _); }
+    }
 
+    async Task Session(Client c, JsonNode hello)
+    {
+        _clients[c] = 0;
+        try
+        {
+            if (!await OnHello(c, hello)) return;
+            while (await Next(c, _cts.Token) is { } msg)
+                switch (msg["t"]?.GetValue<string>())
+                {
+                    case "ping": Pong(c, msg); break;
+                    case "press": OnPress(c, msg); break;
+                    case "slide": OnSlide(msg); break;
+                    case "slidemute": OnSlideMute(c, msg); break;
+                    case "media": OnMediaCommand(msg); break;
+                    case "wifilog": OnWifiLog(c, msg); break;
+                    case "timerdone": OnTimerDone(msg); break;
+                    case "page":
+                        c.Page = msg["id"]?.GetValue<string>();
                         if (c.AutoPage is not null && c.Page != c.AutoPage) { c.AutoPage = null; c.AutoFrom = null; }
                         break;
                 }
-            }
         }
-        catch (Exception ex) when (ex is IOException or OperationCanceledException or SocketException or ObjectDisposedException) { }
         finally
         {
             _clients.TryRemove(c, out _);
-            tc.Dispose();
             if (c.Paired)
             {
                 Log?.Invoke(T("{0} disconnected", c.Name), LogKind.Muted);
@@ -310,64 +377,45 @@ public sealed class DeckServer : IDisposable
         }
     }
 
-    async Task OnHello(Client c, JsonNode msg)
+    // Resimler, videolar ve tablet uygulaması ayrı bir şifreli bağlantıdan gider; büyük dosya kartları bekletmesin.
+    async Task ServeFile(Client c, Stream stream, JsonNode msg)
+    {
+        string? file = null;
+        if (_tablets.Check(msg["id"]?.GetValue<string>() ?? "", msg["key"]?.GetValue<string>()))
+        {
+            var name = msg["name"]?.GetValue<string>() ?? "";
+            file = name == "MyDeck.apk" ? (File.Exists(ApkPath) ? ApkPath : null) : Assets.Resolve(name);
+        }
+        if (file is null) { Send(c, new JsonObject { ["len"] = -1 }); return; }
+        if (file == ApkPath) Log?.Invoke(T("Downloading the APK → {0}", c.Address), LogKind.Info);
+        await using var f = File.OpenRead(file);
+        Send(c, new JsonObject { ["len"] = f.Length });
+        await f.CopyToAsync(stream, 64 * 1024, _cts.Token);
+        await stream.FlushAsync(_cts.Token);
+    }
+
+    static void ReadDevice(Client c, JsonNode msg)
     {
         c.Id = msg["id"]?.GetValue<string>() ?? "";
-        c.Name = msg["name"]?.GetValue<string>() ?? "Tablet";
+        // Ad onay penceresinde görünüyor; satır atlayıp pencereye başka şey yazdırmasın.
+        var name = new string((msg["name"]?.GetValue<string>() ?? "").Where(ch => !char.IsControl(ch)).Take(40).ToArray()).Trim();
+        c.Name = name.Length > 0 ? name : "Tablet";
         c.Width = msg["w"]?.GetValue<int>() ?? 1024;
         c.Height = msg["h"]?.GetValue<int>() ?? 600;
         c.Density = msg["density"]?.GetValue<float>() ?? 1f;
         c.ApkHash = msg["apk"]?.GetValue<string>() ?? "";
         c.Os = msg["os"]?.GetValue<string>() ?? "";
         c.Sdk = msg["sdk"]?.GetValue<int>() ?? 0;
+    }
 
-        var devices = LoadDevices();
-        var keys = LoadKeys();
-
-        var keyField = msg["key"]?.GetValue<string>();
-        var known = devices.ContainsKey(c.Id);
-
-        if (known && keys.TryGetValue(c.Id, out var saved) && !SameKey(saved, keyField ?? ""))
+    async Task<bool> OnHello(Client c, JsonNode msg)
+    {
+        ReadDevice(c, msg);
+        if (c.Id.Length == 0) return false;
+        if (!_tablets.Check(c.Id, msg["key"]?.GetValue<string>()))
         {
-            known = false;
-            Log?.Invoke(T("{0} ({1}) came with a wrong key · needs approval again", c.Name, c.Address), LogKind.Warn);
-        }
-        if (!known)
-        {
-            if (Interlocked.CompareExchange(ref _pairingBusy, 1, 0) != 0)
-            {
-                Send(c, new JsonObject { ["t"] = "toast", ["text"] = T("Another pairing is waiting on the computer. Try again in a moment.") });
-                c.Tcp.Close();
-                return;
-            }
-            try
-            {
-                var code = System.Security.Cryptography.RandomNumberGenerator.GetInt32(1000, 10000).ToString();
-                Send(c, new JsonObject { ["t"] = "pair", ["code"] = code });
-                Log?.Invoke(T("{0} ({1}) wants to pair · code {2}", c.Name, c.Address, code), LogKind.Warn);
-                var ok = ConfirmPairing is not null && await ConfirmPairing(c.Name, code);
-                if (!ok)
-                {
-                    Send(c, new JsonObject { ["t"] = "denied" });
-                    Log?.Invoke(T("Pairing with {0} declined", c.Name), LogKind.Muted);
-                    c.Tcp.Close();
-                    return;
-                }
-            }
-            finally { Interlocked.Exchange(ref _pairingBusy, 0); }
-            devices[c.Id] = c.Name;
-            SaveDevices(devices);
-            if (keys.Remove(c.Id)) SaveKeys(keys);
-        }
-        if (keyField is not null)
-        {
-            if (!keys.TryGetValue(c.Id, out var key))
-            {
-                key = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
-                keys[c.Id] = key;
-                SaveKeys(keys);
-            }
-            if (!SameKey(key, keyField)) Send(c, new JsonObject { ["t"] = "key", ["k"] = key });
+            if (!await Pair(c, Pairing.Bytes32(msg["commit"]?.GetValue<string>()))) return false;
+            Send(c, new JsonObject { ["t"] = "key", ["k"] = _tablets.Add(c.Id, c.Name) });
         }
 
         c.Paired = true;
@@ -381,6 +429,96 @@ public sealed class DeckServer : IDisposable
         SendLayout(c);
         OfferUpdate(c);
         RunEvents("connect", null);
+        return true;
+    }
+
+    // Okunmamış veri varken kapatılan bağlantıda son mesaj yolda kaybolur; tablet kapatana kadar kısa süre beklenir.
+    async Task Farewell(Client c)
+    {
+        var end = Task.Delay(1500, _cts.Token);
+        while (true)
+        {
+            c.Pending ??= Next(c, _cts.Token);
+            if (await Task.WhenAny(c.Pending, end) == end) return;
+            var m = await c.Pending;
+            c.Pending = null;
+            if (m is null) return;
+        }
+    }
+
+    // Tablet önce rastgele sayısının özetini yollar, sayıyı ancak bizimkini aldıktan sonra açar.
+    // Böylece araya giren biri, kodu tutturana kadar sayı deneyemez. Kodu iki taraf da onaylar.
+    async Task<bool> Pair(Client c, byte[]? commit)
+    {
+        if (commit is null) return false;
+        if (Interlocked.CompareExchange(ref _pairingBusy, 1, 0) != 0)
+        {
+            Send(c, new JsonObject { ["t"] = "toast", ["text"] = T("Another pairing is waiting on the computer. Try again in a moment.") });
+            await Farewell(c);
+            return false;
+        }
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
+        try
+        {
+            stop.CancelAfter(TimeSpan.FromMinutes(2));
+            var mine = RandomNumberGenerator.GetBytes(32);
+            Send(c, new JsonObject { ["t"] = "pair", ["n"] = Convert.ToHexString(mine).ToLowerInvariant() });
+            byte[]? theirs = null;
+            while (theirs is null)
+            {
+                if (await Next(c, stop.Token) is not { } m) return false;
+                switch (m["t"]?.GetValue<string>())
+                {
+                    case "ping": Pong(c, m); break;
+                    case "reveal":
+                        theirs = Pairing.Bytes32(m["n"]?.GetValue<string>());
+                        if (theirs is null || !CryptographicOperations.FixedTimeEquals(SHA256.HashData(theirs), commit)) return false;
+                        break;
+                }
+            }
+            var code = Pairing.Code(_identity!.Fingerprint, theirs, mine);
+            Log?.Invoke(T("{0} ({1}) wants to pair · code {2}", c.Name, c.Address, code), LogKind.Warn);
+            if (ConfirmPairing is null) return false;
+
+            var ask = ConfirmPairing(c.Name, code, stop.Token);
+            var timeout = Task.Delay(Timeout.Infinite, stop.Token);
+            bool pc = false, tablet = false;
+            while (!pc || !tablet)
+            {
+                c.Pending ??= Next(c, _cts.Token);
+                var done = pc ? await Task.WhenAny(c.Pending, timeout) : await Task.WhenAny(c.Pending, timeout, ask);
+                if (done == timeout) return false;
+                if (done == ask)
+                {
+                    if (!await ask)
+                    {
+                        Send(c, new JsonObject { ["t"] = "denied" });
+                        Log?.Invoke(T("Pairing with {0} declined", c.Name), LogKind.Muted);
+                        await Farewell(c);
+                        return false;
+                    }
+                    pc = true;
+                    continue;
+                }
+                var m = await c.Pending;
+                c.Pending = null;
+                switch (m?["t"]?.GetValue<string>())
+                {
+                    case null: return false;
+                    case "ping": Pong(c, m); break;
+                    case "pairok": tablet = true; break;
+                    case "pairno":
+                        Log?.Invoke(T("Pairing with {0} declined", c.Name), LogKind.Muted);
+                        return false;
+                }
+            }
+            return true;
+        }
+        finally
+        {
+            stop.Cancel();
+            Interlocked.Exchange(ref _pairingBusy, 0);
+        }
     }
 
     string? _apkHash;
@@ -407,15 +545,25 @@ public sealed class DeckServer : IDisposable
     {
         var hash = CurrentApkHash();
         if (hash is null || c.ApkHash.Length == 0 || string.Equals(hash, c.ApkHash, StringComparison.OrdinalIgnoreCase)) return;
-        var host = c.LocalAddress.Length > 0 ? c.LocalAddress : LocalIPv4().FirstOrDefault()?.ToString();
-        Send(c, new JsonObject { ["t"] = "update", ["url"] = $"http://{host}:{HttpPort}/MyDeck.apk" });
+        if (c.Legacy)
+        {
+            var host = c.LocalAddress.Length > 0 ? c.LocalAddress : LocalIPv4().FirstOrDefault()?.ToString();
+            Send(c, new JsonObject { ["t"] = "update", ["url"] = $"http://{host}:{HttpPort}/MyDeck.apk" });
+        }
+        else
+        {
+            string sha;
+            try { using var f = File.OpenRead(ApkPath); sha = Convert.ToHexString(SHA256.HashData(f)).ToLowerInvariant(); }
+            catch (IOException) { return; }
+            Send(c, new JsonObject { ["t"] = "update", ["url"] = "MyDeck.apk", ["sha256"] = sha });
+        }
         Log?.Invoke(T("New version ready for {0} · offered to the tablet", c.Name), LogKind.Info);
     }
 
     void OnApkChanged()
     {
         Thread.Sleep(1500);
-        foreach (var c in _clients.Keys.Where(c => c.Paired)) OfferUpdate(c);
+        foreach (var c in _clients.Keys.Where(c => c.Paired || c.Legacy)) OfferUpdate(c);
     }
 
     void OnPluginValue(string key, PluginValue v)
@@ -427,11 +575,19 @@ public sealed class DeckServer : IDisposable
         if (s.Count > 0) Broadcast(new JsonObject { ["t"] = "pv", ["s"] = s });
     }
 
+    bool? PluginOn(Tile t) => t.Plugin is null ? null : Plugins.Value(t.Plugin)?.On;
+
     public void RefreshPlugins()
     {
         Plugins.Reload();
         Profile p; lock (_profileLock) p = _profile;
         Plugins.SetJobs(p);
+    }
+
+    void OnWifiLog(Client c, JsonNode msg)
+    {
+        foreach (var (text, warn) in WifiLog.Lines(msg, DateTime.Now)) Log?.Invoke(text, warn ? LogKind.Warn : LogKind.Info);
+        Send(c, new JsonObject { ["t"] = "wifiok", ["c"] = (msg["e"] as JsonArray)?.Count ?? 0 });
     }
 
     void OnTimerDone(JsonNode msg)
@@ -487,6 +643,10 @@ public sealed class DeckServer : IDisposable
     {
         "mute" => Audio.GetMute(false),
         "micmute" => Audio.GetMute(true),
+        "obsrecord" => Obs.Recording,
+        "obsstream" => Obs.Streaming,
+        "obsvcam" => Obs.VirtualCam,
+        "plugin" => PluginOn(t),
         _ => _local.GetValueOrDefault(t.Id),
     } ?? false);
 
@@ -629,36 +789,7 @@ public sealed class DeckServer : IDisposable
 
     public Profile CurrentProfile { get { lock (_profileLock) return _profile; } }
 
-    Dictionary<string, string> LoadDevices()
-    {
-        try { return JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(DevicesPath)) ?? new(); }
-        catch { return new(); }
-    }
-
-    void SaveDevices(Dictionary<string, string> d) =>
-        File.WriteAllText(DevicesPath, JsonSerializer.Serialize(d, Profile.Json));
-
     int _pairingBusy;
-    string KeysPath => Path.Combine(ConfigDir, "device-keys.json");
-
-    Dictionary<string, string> LoadKeys()
-    {
-        try { return JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(KeysPath)) ?? new(); }
-        catch { return new(); }
-    }
-
-    void SaveKeys(Dictionary<string, string> d) =>
-        File.WriteAllText(KeysPath, JsonSerializer.Serialize(d, Profile.Json));
-
-    static bool SameKey(string a, string b) =>
-        System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(a), Encoding.UTF8.GetBytes(b));
-
-    bool IsPairedAddress(IPAddress? ip)
-    {
-        if (ip is null) return false;
-        var s = ip.MapToIPv4().ToString();
-        return _clients.Keys.Any(c => c.Paired && IPAddress.TryParse(c.Address, out var a) && a.MapToIPv4().ToString() == s);
-    }
 
     void Send(Client c, JsonObject msg)
     {
@@ -721,7 +852,7 @@ public sealed class DeckServer : IDisposable
                         foreach (var x in ga.Delays) d.Add(x);
                         gif = new JsonObject
                         {
-                            ["url"] = AssetUrl(c, ga.Name), ["n"] = ga.Frames, ["w"] = ga.W, ["h"] = ga.H, ["d"] = d,
+                            ["url"] = AssetUrl(ga.Name), ["n"] = ga.Frames, ["w"] = ga.W, ["h"] = ga.H, ["d"] = d,
                             ["fill"] = bgMode ? "bg" : "icon", ["play"] = t.Gif.Play ?? "always",
                         };
                     }
@@ -758,6 +889,7 @@ public sealed class DeckServer : IDisposable
                     {
                         ["name"] = Plugins.Find(t.Plugin?.Plugin)?.Data.FirstOrDefault(d => d.Id == t.Plugin?.Item)?.Name ?? T("Plugin"),
                     } : null,
+                    ["pulse"] = t.Kind == "toggle" && t.Source == "plugin" && Plugins.DataItem(t.Plugin)?.Pulse == true ? true : null,
                     ["kind"] = t.Kind ?? "button",
                     ["on"] = on,
                     ["id"] = t.Id,
@@ -797,6 +929,7 @@ public sealed class DeckServer : IDisposable
                 ["wall"] = WallJson(c, th.Wallpaper),
                 ["dim"] = Math.Clamp(th.WallpaperDim, 0, 80) / 100.0,
                 ["glass"] = Math.Clamp(th.CardGlass, 0, 80) / 100.0,
+                ["style"] = th.Style, ["line"] = th.Line ?? 1,
             },
             ["pages"] = pages,
             ["tablet"] = new JsonObject
@@ -899,16 +1032,12 @@ public sealed class DeckServer : IDisposable
         return a.Length > 0 ? a : null;
     }
 
-    string AssetUrl(Client c, string name)
-    {
-        var host = c.LocalAddress.Length > 0 ? c.LocalAddress : LocalIPv4().FirstOrDefault()?.ToString();
-        return $"http://{host}:{HttpPort}/a/{name}";
-    }
+    static string AssetUrl(string name) => "/a/" + name;
 
     JsonObject? WallJson(Client c, string? path)
     {
         var a = Assets.Wallpaper(path, (int)c.Width, (int)c.Height);
-        return a is null ? null : new JsonObject { ["type"] = a.Type, ["url"] = AssetUrl(c, a.Name), ["name"] = a.Name };
+        return a is null ? null : new JsonObject { ["type"] = a.Type, ["url"] = AssetUrl(a.Name), ["name"] = a.Name };
     }
 
     void SendHistory(Client c)
@@ -1017,6 +1146,10 @@ public sealed class DeckServer : IDisposable
                 {
                     "mute" => Master(),
                     "micmute" => Mic(),
+                    "obsrecord" => Obs.Recording,
+                    "obsstream" => Obs.Streaming,
+                    "obsvcam" => Obs.VirtualCam,
+                    "plugin" => PluginOn(t),
                     _ => _local.GetValueOrDefault(t.Id),
                 };
                 if (on is not null) result[t.Id] = new JsonObject { ["on"] = on.Value };
@@ -1097,6 +1230,14 @@ public sealed class DeckServer : IDisposable
                 case "micmute":
                     Audio.SetMute(true, !(Audio.GetMute(true) ?? false));
                     break;
+                case "obsrecord": await Obs.RunAsync("record", null, null); break;
+                case "obsstream": await Obs.RunAsync("stream", null, null); break;
+                case "obsvcam": await Obs.RunAsync("vcam", null, null); break;
+                case "plugin":
+                    var press = PluginOn(t) == true ? t.On?.Action ?? t.Action : t.Action;
+                    if (press is not null) await Actions.RunAsync(press);
+                    if (t.Plugin is not null) Plugins.ReadSoon(t.Plugin);
+                    break;
                 default:
                     var on = _local.GetValueOrDefault(t.Id);
                     var action = on ? t.On?.Action : t.Action;
@@ -1128,9 +1269,13 @@ public sealed class DeckServer : IDisposable
         return (v, m);
     }
 
+    /// <summary>Sliders move in 2% steps on every device and target.</summary>
+    public static double SnapSlider(double v) => Math.Round(Math.Clamp(v, 0, 1) * 50) / 50;
+
     public void SetSlider(Tile t, double v)
     {
         if (t.Kind != "slider" || t.Target == "tablet") return;
+        v = SnapSlider(v);
         var target = t.Target ?? "master";
         try
         {
@@ -1163,6 +1308,7 @@ public sealed class DeckServer : IDisposable
         Tile? tile;
         lock (_profileLock) tile = _profile.Pages.SelectMany(p => p.Tiles).FirstOrDefault(t => t.Id == id);
         if (tile?.Kind != "slider" || tile.Target == "tablet") return;
+        v = SnapSlider(v);
         try
         {
             var target = tile.Target ?? "master";
@@ -1226,19 +1372,6 @@ public sealed class DeckServer : IDisposable
                 while (!string.IsNullOrEmpty(h = await reader.ReadLineAsync(_cts.Token))) { }
                 var path = requestLine.Split(' ').ElementAtOrDefault(1) ?? "/";
 
-                if (path.StartsWith("/a/", StringComparison.Ordinal))
-                {
-                    if (!IsPairedAddress((client.Client.RemoteEndPoint as IPEndPoint)?.Address))
-                    {
-                        await WriteHttp(stream, 403, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes(T("forbidden")));
-                        return;
-                    }
-                    var name = Uri.UnescapeDataString(path[3..].Split('?')[0]);
-                    var file = Assets.Resolve(name);
-                    if (file is null) { await WriteHttp(stream, 404, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes(T("not found"))); return; }
-                    await WriteHttp(stream, 200, Assets.ContentType(name), await File.ReadAllBytesAsync(file, _cts.Token));
-                    return;
-                }
                 if (path.StartsWith("/MyDeck.apk", StringComparison.OrdinalIgnoreCase))
                 {
                     if (!File.Exists(ApkPath)) { await WriteHttp(stream, 404, "text/plain; charset=utf-8", Encoding.UTF8.GetBytes(T("APK not found"))); return; }
@@ -1277,7 +1410,7 @@ ol{text-align:left;color:#C9D2E3;font-size:15px;line-height:1.7;padding-left:22p
 
     static async Task WriteHttp(NetworkStream s, int code, string type, byte[] body, string extra = "")
     {
-        var status = code switch { 200 => "200 OK", 403 => "403 Forbidden", _ => "404 Not Found" };
+        var status = code switch { 200 => "200 OK", _ => "404 Not Found" };
         var head = $"HTTP/1.1 {status}\r\nContent-Type: {type}\r\nContent-Length: {body.Length}\r\n{extra}Connection: close\r\n\r\n";
         await s.WriteAsync(Encoding.ASCII.GetBytes(head));
         await s.WriteAsync(body);
@@ -1287,6 +1420,7 @@ ol{text-align:left;color:#C9D2E3;font-size:15px;line-height:1.7;padding-left:22p
     public void Dispose()
     {
         _cts.Cancel();
+        _identity?.Dispose();
         Sensors.Dispose();
         Media.Dispose();
         Weather.Dispose();

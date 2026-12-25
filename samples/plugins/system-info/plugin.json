@@ -1,0 +1,31 @@
+{
+  "id": "system-info",
+  "name": "System info",
+  "description": "Uptime, battery and free disk space as data tiles.",
+  "version": "1.0",
+  "author": "MyDeck",
+  "data": [
+    {
+      "id": "uptime",
+      "name": "Uptime",
+      "description": "How long Windows has been running since the last restart.",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File system-info.ps1 -Show uptime",
+      "seconds": 60
+    },
+    {
+      "id": "battery",
+      "name": "Battery",
+      "description": "Charge level and whether it is plugged in. Laptops only.",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File system-info.ps1 -Show battery",
+      "seconds": 30
+    },
+    {
+      "id": "disk",
+      "name": "Free disk space",
+      "description": "Free space on a drive.",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File system-info.ps1 -Show disk -Drive \"{drive}\"",
+      "seconds": 60,
+      "fields": [ { "id": "drive", "name": "Drive", "default": "C", "hint": "e.g. C or D" } ]
+    }
+  ]
+}
