@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MyDeck in 90 seconds</title>
+<meta name="description" content="Turn an old Android tablet into a control panel for your Windows PC. Free and open source.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="MyDeck in 90 seconds">
+<meta property="og:description" content="Turn an old Android tablet into a control panel for your Windows PC. Free and open source.">
+<meta property="og:url" content="https://harun-mutlu.github.io/MyDeck/">
+<meta property="og:image" content="https://harun-mutlu.github.io/MyDeck/kapak-en.jpg">
+<meta property="og:image:width" content="1920">
+<meta property="og:image:height" content="1080">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#0b0d12">
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:#0b0d12;color:#eef1f5;font:17px/1.6 "Segoe UI Variable Text","Segoe UI",system-ui,-apple-system,Roboto,sans-serif}
+.w{max-width:1080px;margin:auto;padding:0 20px}
+header{display:flex;align-items:center;gap:12px;padding:20px 0}
+header img{width:28px;height:28px}
+header b{font-size:19px}
+nav{margin-left:auto;display:flex;gap:4px;background:#171b23;border-radius:10px;padding:4px}
+nav button{background:none;border:0;color:#aeb6c2;font:inherit;font-size:15px;min-height:40px;padding:0 14px;border-radius:7px;cursor:pointer}
+nav button[aria-pressed=true]{background:#2a313d;color:#fff}
+video{display:block;width:100%;aspect-ratio:16/9;background:#07080b;border-radius:14px}
+.sahne{position:relative}#oy{position:absolute;left:50%;top:50%;width:84px;height:84px;margin:-42px 0 0 -42px;border:0;border-radius:50%;background:#ff6b5e;color:#1d0805;cursor:pointer;display:grid;place-items:center;box-shadow:0 6px 30px #000a}#oy:hover{background:#ff8175}#oy[hidden]{display:none}@media(max-width:760px){#oy{width:60px;height:60px;margin:-30px 0 0 -30px}}
+.bol{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0 0}
+.bol button{background:#171b23;color:#cfd6df;border:0;border-radius:9px;font:inherit;font-size:15px;min-height:44px;padding:0 14px;cursor:pointer}
+.bol button:hover{background:#222834}
+.bol button[aria-current=true]{background:#173a38;color:#8ff2e4}
+.bol span{color:#8b94a1;margin-right:8px;font-variant-numeric:tabular-nums}
+.alt{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px 40px;align-items:center;margin:34px 0 0}
+h1{font-size:clamp(26px,4vw,38px);line-height:1.15;margin:0;font-weight:700;text-wrap:balance}
+p{margin:10px 0 0;color:#b4bcc8;max-width:62ch}
+.dug{display:flex;flex-wrap:wrap;gap:10px}
+.dug a{display:inline-flex;align-items:center;min-height:50px;padding:0 22px;border-radius:11px;text-decoration:none;font-weight:600}
+.ana{background:#ff6b5e;color:#1d0805}.ana:hover{background:#ff8175}
+.yan{background:#222834;color:#eef1f5}.yan:hover{background:#2d3543}
+:focus-visible{outline:3px solid #5eead4;outline-offset:3px}
+footer{margin:34px 0 48px;padding-top:18px;border-top:1px solid #222834;font-size:15px;color:#9aa3b0}
+footer a{color:#8ff2e4}
+@media(max-width:760px){.alt{grid-template-columns:minmax(0,1fr)}.dug a{flex:1 1 auto;justify-content:center}video{border-radius:10px}.w{padding:0 14px}}
+</style>
+</head>
+<body>
+<div class="w">
+<header><img src="logo.svg" alt=""><b>MyDeck</b><nav aria-label="Language"><button data-dil="en" aria-pressed="true">English</button><button data-dil="tr" aria-pressed="false" lang="tr">Türkçe</button></nav></header>
+<main>
+<div class="sahne"><video id="v" controls playsinline preload="none" poster="kapak-en.jpg" src="mydeck-en.mp4"></video><button id="oy" aria-label="Play the video"><svg viewBox="0 0 24 24" width="38" height="38" aria-hidden="true"><path d="M8 5v14l11-7z" fill="currentColor"/></svg></button></div>
+<div class="bol" id="bol"></div>
+<div class="alt">
+<div><h1 id="bas">MyDeck in 90 seconds</h1><p id="ac">MyDeck is free and open source. It runs on Android 5.1 and up, and works with Windows 10 and 11.</p></div>
+<div class="dug"><a class="ana" id="ind" href="https://github.com/harun-mutlu/MyDeck/releases/latest/download/MyDeck-Setup.exe">Download for Windows</a><a class="yan" id="git" href="https://github.com/harun-mutlu/MyDeck">See it on GitHub</a></div>
+</div>
+</main>
+<footer id="dip">The app isn't code-signed, so Windows may warn you. Click More info, then Run anyway. The screens in the video use sample data. <a href="mydeck-en.mp4" download>Download the video</a></footer>
+</div>
+<script>
+// Dil metinleri ve videodaki bölümlerin saniyeleri
+const D={
+en:{t:'MyDeck in 90 seconds',bas:'MyDeck in 90 seconds',ac:'MyDeck is free and open source. It runs on Android 5.1 and up, and works with Windows 10 and 11.',ind:'Download for Windows',git:'See it on GitHub',
+dip:"The app isn't code-signed, so Windows may warn you. Click More info, then Run anyway. The screens in the video use sample data. ",vid:'Download the video',
+bol:[[6.9, "What it does"],[16.6, "Setup"],[43.4, "Add a tile"],[51.2, "Change the look"],[61.2, "Plugins"]]},
+tr:{t:'90 saniyede MyDeck',bas:'90 saniyede MyDeck',ac:"MyDeck ücretsiz ve açık kaynak. Android 5.1 ve üstünde çalışıyor, Windows 10 ve 11'i destekliyor.",ind:'Windows için indir',git:"GitHub'da gör",
+dip:"Uygulama imzalı değil, Windows uyarabilir. Ek bilgi'ye, sonra Yine de çalıştır'a tıkla. Videodaki ekranlarda örnek veriler var. ",vid:'Videoyu indir',
+bol:[[7.3, "Neler yapıyor"],[18.1, "Kurulum"],[45.2, "Kart ekle"],[52.6, "Görünümü değiştir"],[63.4, "Eklentiler"]]}};
+const $=i=>document.getElementById(i),v=$('v');let dil='en';
+const sa=s=>Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
+function bolum(){const b=D[dil].bol;$('bol').replaceChildren(...b.map(([s,a])=>{const d=document.createElement('button'),z=document.createElement('span');z.textContent=sa(s);d.append(z,a);d.onclick=()=>{v.currentTime=s;v.play()};return d}))}
+function isaret(){const b=D[dil].bol;let k=-1;if(v.currentTime>0)b.forEach(([s],i)=>{if(v.currentTime>=s-.05)k=i});[...$('bol').children].forEach((d,i)=>i===k?d.setAttribute('aria-current','true'):d.removeAttribute('aria-current'))}
+function sec(y,adres){if(y!==dil){dil=y;const d=D[y];document.documentElement.lang=y;document.title=d.t;for(const i of['bas','ac','ind','git'])$(i).textContent=d[i];
+const a=document.createElement('a');a.href=`mydeck-${y}.mp4`;a.download='';a.textContent=d.vid;$('dip').replaceChildren(d.dip,a);
+v.pause();$('oy').hidden=false;$('oy').setAttribute('aria-label',y==='tr'?'Videoyu oynat':'Play the video');v.poster=`kapak-${y}.jpg`;v.src=`mydeck-${y}.mp4`;v.load();
+document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.dil===y));bolum()}
+if(adres)history.replaceState(null,'',y==='tr'?'#tr':location.pathname)}
+$('oy').onclick=()=>v.play();v.addEventListener('play',()=>$('oy').hidden=true);v.addEventListener('timeupdate',isaret);v.addEventListener('seeked',isaret);
+document.querySelectorAll('nav button').forEach(b=>b.onclick=()=>sec(b.dataset.dil,true));
+bolum();
+if(location.hash==='#tr'||(!location.hash&&(navigator.language||'').toLowerCase().startsWith('tr')))sec('tr');
+addEventListener('hashchange',()=>sec(location.hash==='#tr'?'tr':'en'));
+</script>
+</body>
+</html>
