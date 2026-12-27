@@ -2,6 +2,12 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 . "$PSScriptRoot\env.ps1"
 
+# İlk kurulumda tools klasörü daha boş olduğu için env.ps1 bu yolları vermiyor.
+$env:JAVA_HOME         = Join-Path $Tools 'jdk'
+$env:ANDROID_HOME      = Join-Path $Tools 'android-sdk'
+$env:ANDROID_SDK_ROOT  = $env:ANDROID_HOME
+$env:ANDROID_USER_HOME = Join-Path $Tools 'android-user'
+
 $dl = Join-Path $Tools 'downloads'
 New-Item -ItemType Directory -Force -Path $Tools, $dl | Out-Null
 

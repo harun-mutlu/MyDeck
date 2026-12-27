@@ -6,7 +6,7 @@ body:
     attributes:
       value: |
         Thanks for telling me. Issues are public, so please don't post passwords, keys or anything private.
-        Found a security problem? Use **Send feedback** in the main MyDeck window instead.
+        Found a security problem? Use **Feedback** in the main MyDeck window instead.
   - type: textarea
     id: what
     attributes:
@@ -41,7 +41,7 @@ body:
     attributes:
       label: MyDeck version
       description: It's in Settings, under updates.
-      placeholder: 1.1.0
+      placeholder: 1.2.0
     validations:
       required: true
   - type: input

@@ -25,7 +25,7 @@ Your code runs on the PC, never on the tablet. MyDeck starts your command, reads
 
 The quickest start is **Plugins → New plugin** in the MyDeck editor. Type a name, pick what the tile should look like and MyDeck makes a folder with a small working plugin. Then the [try window](#the-try-window) opens, where you see the tile while you change the script.
 
-The rest of this chapter does the same by hand, so you know what every line is for. We'll build a tile that counts the days left until a date, then add a button that copies the result.
+The rest of this chapter does the same by hand, so you see how the parts fit together. We'll build a tile that counts the days left until a date, then add a button that copies the result.
 
 ### 1. Show something
 
@@ -102,7 +102,7 @@ $ErrorActionPreference = 'Stop'
 
 $day = [datetime]::MinValue
 $ok = [datetime]::TryParseExact($Date, 'yyyy-MM-dd', [cultureinfo]::InvariantCulture, 'None', [ref]$day)
-if (-not $ok) { throw 'Write the date like 2030-01-01' }
+if (-not $ok) { '{"error":"Write the date like 2030-01-01"}'; exit 1 }
 
 $left = ($day - (Get-Date).Date).Days
 $tile = @{ value = "$left days"; sub = $Name }
@@ -110,11 +110,11 @@ if ($left -le 7) { $tile.color = '#FFB000' }
 $tile | ConvertTo-Json -Compress
 ```
 
-Instead of plain text, the script now prints one line of JSON. That's how you set the small second line and the colour.
+Instead of plain text, the script now prints one line of JSON. That's how you set the small second line and the color.
 
 You changed `plugin.json`, so open **Plugins** again, click reload and close it. Click the tile and the two boxes show up in the panel on the right. If you only change the script, you don't need to reload; the next run uses the new file.
 
-Type a wrong date on purpose. The tile shows a dash and your message, "Write the date like 2030-01-01".
+Type a wrong date on purpose. The tile shows your message, "Write the date like 2030-01-01". That's what the `error` line in the script is for.
 
 ### 4. Add a button
 
@@ -194,7 +194,8 @@ Tiles remember a plugin by its **folder name**. When MyDeck installs a package, 
 | `name` | recommended | Shown in the editor. |
 | `description` | no | A sentence about the entry. |
 | `command` | yes | The command line to run. |
-| `seconds` | no | Data only. How often to run, as a number. Default 10, minimum 2. |
+| `seconds` | no | Data only. How often to run, as a whole number. Default 10, minimum 2. |
+| `pulse` | no | Data only. `true` makes an on / off tile glow on the tablet while it's on. |
 | `fields` | no | Boxes the user fills in. |
 | `icon` | no | Actions only. The button's picture, as `glyph:` and the code of a [Segoe Fluent icon](https://learn.microsoft.com/windows/apps/design/style/segoe-fluent-icons-font): `glyph:E777`. |
 | `confirm` | no | Actions only. `true` turns on "Are you sure?" when someone puts this action on a data tile. Use it for things that can't be undone. People can turn it off. |
@@ -207,8 +208,8 @@ Tiles remember a plugin by its **folder name**. When MyDeck installs a package, 
 | `id` | yes | `{id}` in the command is replaced with the value. |
 | `name` | yes | Label above the box. |
 | `type` | no | `text`, `list`, `switch`, `number` or `secret`. Without it, `text`. |
-| `default` | no | Used until the user changes it. |
-| `hint` | no | A short explanation. In a text box it's the grey text while the box is empty. |
+| `default` | no | Used until the user changes it. Without one, a list with `options` starts on the first, a switch is off and a number starts at `min` or 0. |
+| `hint` | no | A short explanation. In a text box it's the gray text while the box is empty. |
 | `required` | no | `true` means the command doesn't run while this is empty. |
 | `options` | list | The choices, as text or as `{ "value": …, "name": … }`. |
 | `optionsCommand` | list | A command that prints the choices. A list needs this or `options`; with both, `options` come first. |
@@ -255,7 +256,7 @@ Three things are left for you:
 
 - **Always write `"{field}"` with quotes** in the command, or a value with a space splits in two.
 - **`%NAME%` is expanded** by Windows. A field with `%USERNAME%` in it arrives as the user's name.
-- **A backslash at the very end** swallows the closing quote. With `"{folder}"` and the value `C:\Games\`, the next argument gets glued on. If you ask for a folder, put `\.` after the field (`\"{folder}\\.\"` in `plugin.json`). `C:\Games\\.` still means the same folder.
+- **A backslash at the very end** cancels the closing quote. With `"{folder}"` and the value `C:\Games\`, the next argument becomes part of this one. If you ask for a folder, put `\.` after the field (`\"{folder}\\.\"` in `plugin.json`). `C:\Games\\.` still means the same folder.
 
 If you need the text exactly as it was typed, read it from the environment instead. Every field is there as `MYDECK_FIELD_` and its `id` in capital letters, with `_` in place of anything that isn't a letter or a digit: `$env:MYDECK_FIELD_SERVER`.
 
@@ -280,7 +281,7 @@ catch {
 
 - A secret is always needed. If your plugin also works without one, add `"required": false`.
 - `{key}` in the command is refused, because other programs can see command lines.
-- Don't print it, save it or put it in a web address. If it ends up in the error output anyway, MyDeck replaces it with dots before anyone sees it.
+- Don't print it, save it or put it in a web address. If it ends up in the error output anyway, MyDeck replaces it with dots before anyone sees it, unless it's shorter than 4 characters.
 - It's cleared when the plugin is removed, and it has to be typed again on a new PC.
 
 ## Data tiles
@@ -301,7 +302,7 @@ A line of JSON gives more control:
 | --- | --- |
 | `value` | The big text. It shrinks to fit, so keep it short. |
 | `sub` | Small line under it. |
-| `color` | `#RRGGBB`. Colours the border and the bar. |
+| `color` | `#RRGGBB`. Colors the border and the bar. |
 | `percent` | A number from 0 to 1, drawn as a bar at the bottom. `"0.5"` in quotes is ignored. |
 | `on` | `true` or `false`, without quotes. Lets an **On / off** tile follow your plugin, see below. |
 
@@ -326,14 +327,16 @@ One value isn't always enough. Add `layout` and MyDeck draws a richer tile for y
 
 | Key | Meaning |
 | --- | --- |
-| `items` | Up to 24 entries. Each has a `name`, and if you like a short `value`, a `percent` from 0 to 1 and a `state`. In a list, plain text works too: `["Milk", "Bread"]`. Put the important ones first. If a name changes over time (`C: 87 GB free`), also give an `id` that never does (`C:`), so the limits and names people set on the tile stay with it. |
-| `state` | `good`, `warn`, `bad` or `wait`. Colours the entry, or the whole tile when it's outside `items`. Leave it out if there's nothing to say. |
+| `items` | Up to 24 entries. Each has a `name`, and if you like a short `value`, a `percent` from 0 to 1 and a `state`. In a list, plain text works too: `["Milk", "Bread"]`. Put the important ones first. |
+| `state` | `good`, `warn`, `bad` or `wait`. Colors the entry, or the whole tile when it's outside `items`. Leave it out if there's nothing to say. |
 | `status` | A few words next to the title of a `summary`, like `Disk filling up`. |
 | `number` | The number right now, without quotes. **MyDeck keeps the readings of the last half hour and draws the graph**, so don't save them yourself. Send `null` if you couldn't read it, and the graph shows a gap. |
 | `unit`, `numberName` | `ms`, and what the number is called on a `summary`. |
 | `image` | Path to a `.png`, `.jpg` or `.bmp` file, relative to the plugin folder or full. Web addresses don't work, download the file first. MyDeck makes it smaller for the tablet and only sends it again when the file changes. |
 | `note` | Small text in the corner of the picture, like the time it was taken. |
 | `empty` | What to say when there are no `items` or there's no picture. |
+
+If the name of an entry changes over time (`C: 87 GB free`), also give it an `id` that never does (`C:`). The limits and names people set on the tile then stay with it.
 
 People can change a lot of this in the tile's settings, and you don't have to do anything for it:
 
@@ -350,7 +353,7 @@ MyDeck 1.1.0 doesn't know layouts and shows only `value` and `sub`. If your plug
 
 ### Buttons and rows
 
-People can put up to four buttons inside a data tile, with your actions or MyDeck's own jobs. You don't send anything for this. Write the actions, give them short names and an `icon`, and they show up under **Buttons** in the tile's settings. If an action has a field with the same `id` as a field of the data tile, it gets the tile's value and nobody has to type the server address twice.
+People can put up to four buttons inside a data tile, with your actions or MyDeck's own jobs. You don't send anything for this. Write the actions, give them short names and an `icon`, and they show up under **Buttons** in the tile's settings. If an action has a field with the same `id` as a field of the data tile, it gets the value set on the tile, and nobody has to type the server address twice. Give both fields the same `default`.
 
 A `list` or `status` tile can also do something for each row: tick off a task, restart one service. Name the action in `rowAction`:
 
@@ -389,8 +392,8 @@ Starting PowerShell takes time and some CPU on every run. Use the longest interv
 MyDeck draws these for you, on every layout. You don't need to print anything special:
 
 - **Waiting.** Until the first answer arrives, the tile shows a pale outline of the layout it had last time.
-- **Old.** One failed run doesn't show. After two in a row, and once the last answer is over a minute old, the tile keeps showing it with faded colours and its age, like "3 min ago".
-- **Failed.** After 10 minutes the tile says what went wrong, and a tap on it tries again. If there was never an answer, it says so after the second failure. People can change the 10 minutes under **If information stops coming** in the tile's settings.
+- **Old.** One failed run doesn't show. After two in a row, and once the last answer is over a minute old, the tile keeps showing it with faded colors and its age, like "3 min ago".
+- **Failed.** After 10 minutes the tile says what went wrong, and a tap on it tries again. If there was never an answer, it says so right away. People can change the 10 minutes under **If information stops coming** in the tile's settings.
 
 A failed run is repeated after 30 seconds at the latest, even if `seconds` is much longer. If it keeps failing, it's repeated every `seconds`, at most 5 minutes apart.
 
@@ -414,7 +417,7 @@ catch {
 
 ### On / off tiles
 
-If something can be on or off, print `on` and people can use an on / off tile with its own icon, texts and colours for each state. The easiest way is to give the data tile and the action that switches it the same `id`: the editor then offers them as one ready-made tile. Otherwise people pick **My own on / off tile** under **Advanced**, choose your data tile under **How does it know it's on?**, and set the jobs for turning on and off.
+If something can be on or off, print `on` and people can use an on / off tile with its own icon, texts and colors for each state. The easiest way is to give the data tile and the action that switches it the same `id`: the editor then offers them as one ready-made tile. Otherwise people pick **My own on / off tile** under **Advanced**, choose your data tile under **How does it know it's on?**, and set the jobs for turning on and off.
 
 ```powershell
 @{ value = 'Recording'; on = $true } | ConvertTo-Json -Compress
@@ -463,7 +466,7 @@ $up = (Get-Date) - $os.LastBootUpTime
 
 $tile = @{
     layout = 'summary'
-    # state colours the whole tile, status is the text next to the title.
+    # state colors the whole tile, status is the text next to the title.
     state = 'good'
     status = 'All good'
     # Entries with a percent become rings, the others small values.
@@ -513,7 +516,7 @@ $ErrorActionPreference = 'Stop'
 
 $items = foreach ($d in Get-CimInstance Win32_LogicalDisk -Filter 'DriveType = 3' | Where-Object Size) {
     $full = 1 - $d.FreeSpace / $d.Size
-    # state colours the entry: good, warn, bad or wait. $null means there's nothing to say.
+    # state colors the entry: good, warn, bad or wait. $null means there's nothing to say.
     $state = if ($full -gt 0.95) { 'bad' } elseif ($full -gt 0.85) { 'warn' } else { $null }
     @{ name = $d.DeviceID; percent = $full; state = $state }
 }
@@ -690,7 +693,7 @@ $ErrorActionPreference = 'Stop'
 
 $items = foreach ($name in $Programs -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) {
     $on = [bool](Get-Process -Name $name -ErrorAction SilentlyContinue)
-    # good is a green light, bad is red, wait is grey.
+    # good is a green light, bad is red, wait is gray.
     @{ name = $name; value = $(if ($on) { 'Running' } else { 'Closed' }); state = $(if ($on) { 'good' } else { 'wait' }) }
 }
 @{ layout = 'status'; items = @($items); empty = 'No programs' } | ConvertTo-Json -Compress -Depth 4
@@ -704,7 +707,7 @@ A command is stopped after 30 seconds, along with the programs it started.
 
 When an action runs from a button or a row inside a data tile, that button shows how it went, and the first line you write to the error output is shown on the tablet. Make it something a person understands: `[Console]::Error.WriteLine("The server did not answer")`. MyDeck also runs that data tile again right away.
 
-Other tiles don't know about it. If a button on its own tile changes something another tile shows, that one catches up at its next run.
+Only that tile is updated right away. Other tiles show the change the next time they run.
 
 ## Other languages
 
@@ -745,20 +748,20 @@ You can also run the command yourself. Open a terminal in the plugin folder and 
 | The plugin isn't in the list | `plugin.json` can't be read. The MyDeck log says where. Look for a comma after the last item or a missing quote. |
 | "Every action and data tile needs an id and a command" | One entry is missing `id` or `command`. |
 | "This plugin was made for a newer MyDeck" | `format` is higher than this MyDeck knows. Update MyDeck. If it's your own file, write `1`. |
-| "The JSON value could not be converted to System.Int32" | `seconds` is in quotes. Write `5`, not `"5"`. |
+| In the log: "The JSON value could not be converted to System.Int32" | `seconds` isn't a whole number. Write `5`, not `"5"` or `2.5`. |
 | "Waiting for information" doesn't go away | The first run hasn't finished. |
-| "Couldn't get the information" | The command failed. Open **If information stops coming** in the tile's settings to read its error output. If it only says "error (1)", the command didn't say why. In PowerShell use `throw 'message'`. |
+| "Couldn't get the information" | The command failed. Open **If information stops coming** in the tile's settings to read its error output. If it only says "error (1)", the command didn't say why. Use `throw 'message'` in PowerShell to see it there, or print an `error` line to show it on the tile. |
 | "Couldn't reach the server" | The same, but the error output looks like a connection problem. |
 | "No answer in time" | It's too slow. Raise `seconds` or do less work. |
-| "Couldn't understand the plugin's answer" | It isn't valid JSON. Use `ConvertTo-Json -Compress`. |
+| "Couldn't understand the plugin's answer" | It isn't valid JSON, or the file in `image` is missing, damaged or over 20 MB. The try window says which. For JSON, use `ConvertTo-Json -Compress`. |
 | `}` is on the tile | The JSON is spread over several lines. Use `ConvertTo-Json -Compress`. |
 | No bar | `percent` is text. Send a number. |
 | "This tile needs a newer MyDeck" | MyDeck doesn't know that `layout`. Check the spelling. |
-| "The picture wasn't found" | The path in `image` is wrong. It's relative to the plugin folder. |
+| In the try window: "The picture wasn't found" | The path in `image` is wrong. It's relative to the plugin folder. |
 | A graph with one dot | It's just starting. A point is added on every run. |
 | "Address is empty" | That field is `required` or a `secret`, and nobody has filled it in yet. |
 | "The setting … a secret can't be put in the command" | Take `{key}` out of `command` and read `$env:MYDECK_FIELD_KEY` in the script. |
-| `Ã¼` or `?` instead of `ü` | See the next two points. |
+| `Ã¼` or `?` instead of `ü` | See the first two points under this table. |
 | My change to `plugin.json` has no effect | Reload in the Plugins window, then close it. |
 | "couldn't run" on the tablet | Read the MyDeck log. |
 
@@ -802,9 +805,11 @@ In [`samples/plugins`](samples/plugins):
 
 - `counter`: a tile and buttons that share saved data. Start here.
 - `screen-off`: the smallest possible action
-- `ping`: a data tile with a bar, colours and a field
-- `system-info`: three data tiles from one script, and a list of drives
+- `ping`: a data tile with a bar, colors and a field
+- `system-info`: three data tiles from one script, with a drive picker filled by a command
 - `pc-overview`: a tile for every ready-made layout
 - `audio-device`: a list of devices made by the plugin itself, and a Windows API called from PowerShell
 - `power`: several actions with a number field
 - `theme`: reads and writes the registry
+- `spotify`: a tile with the current song and artist, and actions that control one program
+- `discord`: mute and deafen with Discord's own keybinds, and jump to a channel by its link

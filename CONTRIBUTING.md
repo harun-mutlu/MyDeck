@@ -7,7 +7,7 @@ You don't have to write code to help. A clear bug report, a tested plugin or a b
 - **Found a bug or have an idea?** [Open an issue](https://github.com/harun-mutlu/MyDeck/issues/new/choose) and pick a form.
 - **Want to write a plugin?** Read [PLUGINS.md](PLUGINS.md). You don't need to build MyDeck for that, and you can share the result with a form too.
 - **Want to change MyDeck itself?** Read on. For anything bigger than a small fix, open an issue first, so you don't spend an evening on something that won't fit.
-- **Found a security problem?** Please don't post it in public. Write it in **Send feedback** in the main MyDeck window.
+- **Found a security problem?** Please don't post it in public. Write it with **Feedback** in the main MyDeck window.
 
 ## Build it
 
@@ -25,26 +25,26 @@ dotnet run --project windows\MyDeck.Server
 
 Close your installed MyDeck first (right-click the tray icon, **Quit**). Only one copy can run at a time.
 
-You don't need a tablet either: **Virtual deck** in the main window shows the deck on the PC, and its tiles work.
+This doesn't build the tablet app, so a tablet can't download it from this copy. You don't need one to try things: **Virtual deck** in the main window shows the deck on the PC, and its tiles work.
 
 ### PC and tablet app
 
+This needs the .NET 10 SDK too.
+
 ```powershell
-.\scripts\setup.ps1
-.\scripts\build.ps1
+powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
+powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 ```
 
 `setup.ps1` puts JDK 17 and the Android SDK into the `tools` folder inside the repo and asks you to accept Google's licenses. It downloads several hundred MB. Nothing is installed system-wide. The first `build.ps1` downloads more for Gradle, so it takes a while.
 
 `build.ps1` writes both apps to `out`. **It closes any running MyDeck, including your installed one**, and starts the new build.
 
-If PowerShell refuses to run the scripts, use `powershell -ExecutionPolicy Bypass -File scripts\build.ps1`.
-
 ### What a development build does
 
 - It keeps its settings in the `config` folder of the repo and its plugins in `plugins`. Your real deck in `%APPDATA%\MyDeck` isn't touched.
-- On its first start it sets itself to start with Windows, in place of your installed MyDeck. Turn that off in Settings, or open your installed MyDeck again later; it takes the entry back.
-- It updates itself when a newer release is out, which would overwrite your build in `out`. Turn off automatic updates in its Settings.
+- On its first start it sets itself to start with Windows. While **Start with Windows** is on, whichever copy you opened last is the one that starts, so open your installed MyDeck once when you're done. If you turned the setting off in the development build, turn it on again in your installed MyDeck.
+- It updates itself when a newer release is out, which would overwrite your build. Turn off automatic updates in its Settings.
 - To the tablet, it is a different computer. A tablet paired with your installed MyDeck will say "This isn't the computer you paired with". Long-press that screen to pair with the new one, and again when you go back.
 - Its tablet app is signed with a debug key. Android won't install it over the official app, so remove that one first. A spare phone is handy here.
 
@@ -72,16 +72,19 @@ Point 4 is a rule. The tablet may be old and unpatched, so it must not be able t
 | `Core/Profile.cs` | What a deck is: pages, tiles, themes, actions |
 | `Core/Actions.cs` | Runs an action |
 | `Core/Plugins.cs` | Loads, installs and runs plugins |
+| `Core/PluginRich.cs`, `PluginFields.cs`, `PluginMood.cs` | Plugin layouts, plugin settings, and waiting, old and failed tiles |
 | `Core/Sensors.cs`, `Media.cs`, `Weather.cs`, `Audio.cs` | Where live values come from |
-| `Core/Obs.cs`, `HomeAssistant.cs` | OBS and Home Assistant |
+| `Core/Obs.cs`, `HomeAssistant.cs`, `Discord.cs` | OBS, Home Assistant and Discord |
 | `Core/Assets.cs` | Prepares wallpapers, animated icons and videos for the tablet |
 | `Core/ThemeFile.cs` | Opens and saves theme files |
 | `Core/Updater.cs` | Finds and installs new releases |
-| `Editor/EditorForm.cs` | The editor window. The largest file. |
+| `Editor/EditorForm.cs` | The editor window |
+| `Editor/EditorPanel.cs`, `LookPanel.cs` | The settings of the selected tile, on the right |
+| `Editor/Jobs.cs` | The list of things a new tile can do |
 | `Editor/DeckCanvas.cs` | Draws the deck on the PC, in the editor and the virtual deck |
-| `Editor/CardPaint.cs`, `LivePreview.cs`, `WidgetPreview.cs` | Draw the tile background and each kind of tile |
+| `Editor/CardPaint.cs`, `LivePreview.cs`, `WidgetPreview.cs`, `RichCard.cs` | Draw the tile background and each kind of tile |
 | `Editor/ActionEditors.cs` | The settings of each action |
-| `Editor/Modern.cs`, `Chrome.cs`, `Ui.cs` | Buttons, boxes, colours and window frames used everywhere |
+| `Editor/Modern.cs`, `Chrome.cs`, `Ui.cs` | Buttons, boxes, colors and window frames used everywhere |
 | `Lang/Turkish.cs` | Turkish texts |
 
 ### Tablet app: `android/deck/src/main/java/app/mydeck` (Kotlin, no libraries)
@@ -93,8 +96,9 @@ Point 4 is a rule. The tablet may be old and unpatched, so it must not be able t
 | `SecureLink.kt` | Encryption, checking the PC's identity, file downloads |
 | `Model.kt` | Turns the layout message into objects |
 | `DeckView.kt` | Pages, touches, swipes, drawing the deck |
-| `CardPainter.kt` | Tile backgrounds and styles |
-| `LiveRenderer.kt`, `MediaRenderer.kt`, `WidgetRenderer.kt` | Draw each kind of tile |
+| `CardPainter.kt`, `CardLook.kt` | Tile backgrounds, styles and the look of a single tile |
+| `LiveRenderer.kt`, `MediaRenderer.kt`, `WidgetRenderer.kt`, `RichCard.kt` | Draw each kind of tile |
+| `CardButtons.kt` | Buttons and rows inside a tile |
 | `LiveStore.kt`, `MediaStore.kt`, `WidgetStores.kt` | Keep the latest values |
 | `ScreenManager.kt` | Turns the screen off and on with the PC |
 | `WifiGuard.kt`, `WifiPolicy.kt` | Recover Wi-Fi on tablets that get stuck |
@@ -106,7 +110,7 @@ To add a new setting to a tile, you usually touch these, in this order:
 
 1. `Core/Profile.cs`: add the property. Make it optional, so old profiles still load.
 2. `Core/DeckServer.cs`: put it in the layout message.
-3. `Editor/EditorForm.cs`: let the user change it.
+3. `Editor/EditorPanel.cs`, or `LookPanel.cs` for looks: let the user change it.
 4. The drawing code on the PC, then `Model.kt` and the drawing code on the tablet.
 
 **The same tile is drawn twice**, once in C# for the editor and once in Kotlin for the tablet. If you change how something looks, change both, or the editor will show something the tablet doesn't.
