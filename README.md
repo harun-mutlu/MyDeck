@@ -61,7 +61,7 @@ A single tile can look different from the rest. Click it and open **Text**, **Ba
 
 ## Plugins
 
-This page describes the code on `main`. The try window, ready-made layouts, buttons inside tiles, tile styles and the new setting types come with the next release and aren't in 1.1.0.
+This page describes the code on `main`. The try window, ready-made layouts, buttons inside tiles, tile styles and the new setting types come with the next release and aren't in 1.1.0. [Here is everything that's coming](.github/release-notes.md).
 
 A plugin is a folder with a `plugin.json` file and whatever scripts it needs, packed as a `.zip` or `.mydeckplugin` file. Install it from **Plugins** in the editor, or drop the file on that window.
 
@@ -120,7 +120,7 @@ Ports: UDP 47800 for discovery, TCP 47801 for the connection, TCP 47802 for the 
 
 ## Feedback and contributing
 
-Use **Send feedback** in the main window, or [open an issue](https://github.com/harun-mutlu/MyDeck/issues/new/choose).
+Use **Feedback** in the main window or the editor, or [open an issue](https://github.com/harun-mutlu/MyDeck/issues/new/choose).
 
 Want to help or change something yourself? See [CONTRIBUTING.md](CONTRIBUTING.md).
 

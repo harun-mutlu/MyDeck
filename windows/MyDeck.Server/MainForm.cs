@@ -34,10 +34,11 @@ public sealed class MainForm : DarkForm
         var logo = Fx.Logo(40); logo.Location = new Point(22, 20);
         var title = new Label { Text = "MyDeck", Font = new Font("Segoe UI Semibold", 17f), AutoSize = true, ForeColor = Ui.Ink, Location = new Point(72, 14) };
         _status = new Label { AutoSize = true, ForeColor = Ui.Muted, Location = new Point(75, 48), Text = T("Waiting for a tablet…") };
-        var tools = new FlowLayoutPanel { Dock = DockStyle.Right, Width = 120, BackColor = Ui.Bg, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Padding = new Padding(0, 22, 18, 0) };
+        var tools = new FlowLayoutPanel { Dock = DockStyle.Right, Width = 240, BackColor = Ui.Bg, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Padding = new Padding(0, 22, 18, 0) };
         var settings = ModernButton.Icon(Fx.I.Settings, T("Settings"));
         settings.Click += (_, _) => OpenSettings();
-        var feedback = ModernButton.Icon(Fx.I.Feedback, T("Send feedback"));
+        var feedback = new ModernButton { Text = T("Feedback"), Glyph = Fx.I.Feedback, Height = 34, AutoSize = true, Margin = new Padding(0, 0, 6, 0) };
+        ModernButton.SharedTip.SetToolTip(feedback, T("Send feedback"));
         feedback.Click += (_, _) => OpenFeedback();
         tools.Controls.AddRange(new Control[] { settings, feedback });
         header.Controls.AddRange(new Control[] { logo, title, _status, tools });
@@ -84,6 +85,7 @@ public sealed class MainForm : DarkForm
         menu.Items.Add(T("Open editor"), null, (_, _) => OpenEditor());
         menu.Items.Add(T("Virtual deck"), null, (_, _) => VirtualDeck.Open(_server!));
         menu.Items.Add(T("Settings"), null, (_, _) => { ShowWindow(); OpenSettings(); });
+        menu.Items.Add(T("Send feedback"), null, (_, _) => { ShowWindow(); OpenFeedback(); });
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(T("Quit"), null, (_, _) => { _quitting = true; Close(); });
         _tray = new NotifyIcon { Icon = Fx.AppIcon, Text = "MyDeck", Visible = true, ContextMenuStrip = menu };

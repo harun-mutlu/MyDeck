@@ -1,4 +1,8 @@
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.Net.Http;
+using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -11,17 +15,20 @@ public enum FeedbackKind { Bug, Idea, Other }
 
 public enum FeedbackResult { Sent, Queued, Failed }
 
-public sealed record FeedbackItem(FeedbackKind Kind, string Message, string? Email, Dictionary<string, string> Details, string? Log, bool Technical, string Language, DateTime Time);
+public sealed record FeedbackItem(FeedbackKind Kind, string Message, string? Email, Dictionary<string, string> Details, string? Log, bool Technical, string Language, DateTime Time, byte[]? Image = null);
 
 public static class Feedback
 {
-    const string Hook = "V2FjZEJpVTRnRkt4c0dJVkVteUhRbkJndENRZWRLSlJPWGNkRkM1dVNGTWJlRl84QjVVTUdPaXVqWnhmVTM5VXJPU2svMDIzNTUwNDE1MjYzNjQ5NzY1MS9za29vaGJldy9pcGEvbW9jLmRyb2NzaWQvLzpzcHR0aA==";
+    // Discord kanalının adresi, şifreli. Kod herkese açık olduğu için bu yalnız botların göz ucuyla bulmasını önler.
+    const string Hook = "1UyFsc3Y5DQupRY1cNETnECsXYcFrbk7Xqy9B3HnVtB6CVP+ZBlZ3/+CvRz7+CAri+fyND9oM8nIn5uTctiQijernCP88O0vMxIUtkef7WHv9w47kNR6Ee5za6kdh7zUQ9nwR1p50YUFdooMl1iZifyknmXp6VFnK8lXcYPFw2Ne7MUahxW52R3gY+Hj3PkTXZ1Pv4s=";
 
     public const int MaxLength = 1500;
     const int HourlyLimit = 5;
     static readonly TimeSpan MinGap = TimeSpan.FromSeconds(30);
 
-    static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(15) };
+    const int ImageSide = 1920, ImageBytes = 7 * 1024 * 1024, MaxPending = 10;
+
+    static readonly HttpClient Http = new() { Timeout = Timeout.InfiniteTimeSpan };
     static readonly SemaphoreSlim Gate = new(1, 1);
     static readonly Queue<string> Events = new();
     static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
@@ -83,6 +90,7 @@ public static class Feedback
             var result = await Post(item);
             if (result == Delivery.Retry)
             {
+                if (Current.Pending.Count >= MaxPending) { Save(); return FeedbackResult.Failed; }
                 Current.Pending.Add(item);
                 Save();
                 return FeedbackResult.Queued;
@@ -114,8 +122,12 @@ public static class Feedback
     {
         try
         {
-            using var content = new StringContent(Payload(item).ToJsonString(), Encoding.UTF8, "application/json");
-            using var response = await Http.PostAsync(Url(), content);
+            using HttpContent content = item.Image is null
+                ? new StringContent(Payload(item).ToJsonString(), Encoding.UTF8, "application/json")
+                : new MultipartFormDataContent { { new StringContent(Payload(item).ToJsonString(), Encoding.UTF8, "application/json"), "payload_json" }, { Picture(item.Image), "files[0]", PictureName(item.Image) } };
+            // Yavaş bağlantıda resim daha uzun sürer
+            using var time = new CancellationTokenSource(TimeSpan.FromSeconds(item.Image is null ? 15 : 60));
+            using var response = await Http.PostAsync(Url(), content, time.Token);
             var code = (int)response.StatusCode;
             if (response.IsSuccessStatusCode) return Delivery.Sent;
             return code == 429 || code >= 500 ? Delivery.Retry : Delivery.Rejected;
@@ -128,9 +140,50 @@ public static class Feedback
 
     static string Url()
     {
-        var chars = Encoding.UTF8.GetString(Convert.FromBase64String(Hook)).ToCharArray();
-        Array.Reverse(chars);
-        return new string(chars);
+        if (_test is not null) return _test;
+        var all = Convert.FromBase64String(Hook);
+        var plain = new byte[all.Length - 28];
+        using var aes = new AesGcm(SHA256.HashData(Encoding.UTF8.GetBytes("MyDeck.Server.Core.Feedback/1")), 16);
+        aes.Decrypt(all.AsSpan(0, 12), all.AsSpan(28), all.AsSpan(12, 16), plain);
+        return Encoding.UTF8.GetString(plain);
+    }
+
+    // Denemeler gerçek kanala düşmesin
+    static string? _test = null;
+
+    static bool IsPng(byte[] b) => b.Length > 4 && b[0] == 0x89 && b[1] == 0x50;
+    static string PictureName(byte[] b) => IsPng(b) ? "resim.png" : "resim.jpg";
+
+    static ByteArrayContent Picture(byte[] b)
+    {
+        var c = new ByteArrayContent(b);
+        c.Headers.ContentType = new MediaTypeHeaderValue(IsPng(b) ? "image/png" : "image/jpeg");
+        return c;
+    }
+
+    /// <summary>Resmi göndermeye hazırlar: küçültür ve yeniden kaydeder, böylece çekildiği yer gibi gizli bilgiler gitmez.</summary>
+    public static byte[] Prepare(Image src)
+    {
+        // Telefon fotoğrafı yan yatmasın
+        if (src.PropertyIdList.Contains(0x112) && src.GetPropertyItem(0x112)?.Value?[0] is { } turn)
+            src.RotateFlip(turn switch { 3 => RotateFlipType.Rotate180FlipNone, 6 => RotateFlipType.Rotate90FlipNone, 8 => RotateFlipType.Rotate270FlipNone, _ => RotateFlipType.RotateNoneFlipNone });
+        var k = Math.Min(1.0, (double)ImageSide / Math.Max(src.Width, src.Height));
+        using var made = new Bitmap(Math.Max(1, (int)(src.Width * k)), Math.Max(1, (int)(src.Height * k)), PixelFormat.Format24bppRgb);
+        using (var g = Graphics.FromImage(made))
+        {
+            g.Clear(Color.White);
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+            g.DrawImage(src, new Rectangle(0, 0, made.Width, made.Height));
+        }
+        using var png = new MemoryStream();
+        made.Save(png, ImageFormat.Png);
+        if (png.Length <= ImageBytes) return png.ToArray();
+        using var jpg = new MemoryStream();
+        using var prm = new EncoderParameters(1);
+        prm.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 85L);
+        made.Save(jpg, ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid), prm);
+        return jpg.ToArray();
     }
 
     static JsonObject Payload(FeedbackItem item)
@@ -147,7 +200,7 @@ public static class Feedback
             if (!string.IsNullOrWhiteSpace(value))
                 fields.Add(new JsonObject { ["name"] = name, ["value"] = Clip(value, 1000), ["inline"] = inline });
         }
-        Add("E-posta", item.Email);
+        Add("Yanıt için", item.Email);
         foreach (var (name, value) in item.Details) Add(name, value);
         if (!string.IsNullOrWhiteSpace(item.Log)) Add("Son olaylar", $"```\n{Clip(item.Log, 900)}\n```", false);
         var footer = $"Dil: {item.Language} · Kimlik #{Current.Id}";
@@ -161,6 +214,7 @@ public static class Feedback
             ["footer"] = new JsonObject { ["text"] = footer },
             ["timestamp"] = item.Time.ToUniversalTime().ToString("o"),
         };
+        if (item.Image is { } img) embed["image"] = new JsonObject { ["url"] = "attachment://" + PictureName(img) };
         return new JsonObject
         {
             ["username"] = "MyDeck",

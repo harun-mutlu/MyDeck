@@ -333,7 +333,23 @@ sealed partial class EditorForm : DarkForm
         var looksB = ModernButton.Icon(Fx.I.Palette, T("Appearance and wallpaper (tablet)")); looksB.Click += (_, _) => EditAppearance();
         var redoB = ModernButton.Icon(Fx.I.Redo, T("Redo (Ctrl+Y)")); redoB.Click += (_, _) => Redo();
         var undoB = ModernButton.Icon(Fx.I.Undo, T("Undo (Ctrl+Z)")); undoB.Click += (_, _) => Undo();
-        tools.Controls.AddRange(new Control[] { virt, sep1, backupBtn, tabletB, pluginsB, eventsB, looksB, sep2, redoB, undoB });
+        var feedback = new ModernButton { Glyph = Fx.I.Feedback, Height = 34, AutoSize = true, Margin = new Padding(6, 0, 0, 0), AccessibleName = T("Send feedback") };
+        ModernButton.SharedTip.SetToolTip(feedback, T("Send feedback"));
+        feedback.Click += (_, _) => { using var dlg = new FeedbackDialog(_server); dlg.ShowDialog(this); };
+        // Dar pencerede yalnız simgesi kalır, tablet yazısının üstüne binmesin
+        void FitTop()
+        {
+            var text = top.Width >= 1330 ? T("Feedback") : "";
+            if (feedback.Text != text) feedback.Text = text;
+            tools.Width = 470 + feedback.GetPreferredSize(Size.Empty).Width + 6;
+            tools.Left = top.ClientSize.Width - top.Padding.Right - tools.Width;
+            tools.PerformLayout();
+            // Bağlantı yazısı düğmelerin üstüne binmesin; sığmayan ad kısalır
+            if (tools.Controls.Count > 0) _devicePill.Width = Math.Clamp(tools.Left + tools.Controls.Cast<Control>().Min(c => c.Left) - _devicePill.Left - 8, 60, 230);
+        }
+        top.Resize += (_, _) => FitTop();
+        tools.Controls.AddRange(new Control[] { virt, feedback, sep1, backupBtn, tabletB, pluginsB, eventsB, looksB, sep2, redoB, undoB });
+        FitTop();
         top.Controls.AddRange(new Control[] { logo, brand, searchHost, _devicePill, tools });
         var topLine = new Panel { Dock = DockStyle.Top, Height = 1, BackColor = Ui.Border };
 
