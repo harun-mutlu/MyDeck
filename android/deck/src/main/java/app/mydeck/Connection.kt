@@ -27,6 +27,7 @@ class Connection(
         fun onPairCode(code: String)
         fun onLayout(layout: Layout)
         fun onToast(text: String)
+        fun onCard(tile: String, button: Int, row: String?, ok: Boolean)
         fun onState(states: JSONObject)
         fun onUpdate(sha256: String) {}
 
@@ -330,7 +331,7 @@ class Connection(
                     }
                     "layout" -> {
                         msg.optString("lang").takeIf { it == "tr" || it == "en" }?.let { I18n.lang = it }
-                        val layout = Layout.parse(msg)
+                        val layout = Layout.parse(msg, android.content.res.Resources.getSystem().displayMetrics.density)
                         listener.onLayoutJson(line)
                         post { listener.onStatus(State.CONNECTED, name); listener.onLayout(layout) }
                         sawWrong = false
@@ -343,6 +344,13 @@ class Connection(
                     "toast" -> {
                         val text = msg.optString("text")
                         post { listener.onToast(text) }
+                    }
+                    "card" -> {
+                        val row = if (msg.isNull("row")) null else msg.optString("row")
+                        val id = msg.optString("tile")
+                        val button = msg.optInt("b", -1)
+                        val ok = msg.optBoolean("ok")
+                        post { listener.onCard(id, button, row, ok) }
                     }
                     "screen" -> {
                         val idle = msg.optBoolean("idle")
@@ -358,7 +366,7 @@ class Connection(
                     }
                     "pv" -> {
                         val s = msg.optJSONObject("s")
-                        if (s != null) post { PluginStore.apply(s) }
+                        if (s != null) { val m = PluginStore.parse(s); post { PluginStore.apply(m) } }
                     }
                     "wx" -> {
                         val w = WeatherStore.parse(msg)

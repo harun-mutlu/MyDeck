@@ -57,13 +57,15 @@ static class WidgetPreview
         g.DrawPath(pen, path);
     }
 
-    static void Caption(Graphics g, string s, float x, float y, bool right = false, float maxW = 0, float size = 11) =>
-        Text(g, s.ToUpper(Tr), x, y, size, _sub, FontStyle.Bold, right ? StringAlignment.Far : StringAlignment.Near, maxW);
+    static void Caption(Graphics g, string s, float x, float y, bool right = false, float maxW = 0, float size = 11)
+    {
+        if (CardLook.Now?.NoTitle != true) Text(g, s.ToUpper(Tr), x, y, size, _sub, FontStyle.Bold, right ? StringAlignment.Far : StringAlignment.Near, maxW);
+    }
 
     static void Text(Graphics g, string s, float x, float baseline, float size, Color color, FontStyle style = FontStyle.Regular,
         StringAlignment align = StringAlignment.Near, float maxW = 0, string family = "Segoe UI")
     {
-        using var font = new Font(family, size, style, GraphicsUnit.Pixel);
+        using var font = CardLook.Font(family, size, style, GraphicsUnit.Pixel);
         using var fmt = (StringFormat)StringFormat.GenericTypographic.Clone();
         fmt.FormatFlags |= StringFormatFlags.MeasureTrailingSpaces;
         if (maxW > 0)
@@ -77,7 +79,7 @@ static class WidgetPreview
 
     static float Measure(Graphics g, string s, float size, string family = "Segoe UI Light", FontStyle style = FontStyle.Regular)
     {
-        using var font = new Font(family, size, style, GraphicsUnit.Pixel);
+        using var font = CardLook.Font(family, size, style, GraphicsUnit.Pixel);
         return g.MeasureString(s, font, PointF.Empty, StringFormat.GenericTypographic).Width;
     }
 
@@ -87,7 +89,9 @@ static class WidgetPreview
     {
         float w = r.Width, h = r.Height, p = w < 200 ? 12 : 18;
         var sec = c.Seconds ?? true; var date = c.Date ?? true;
-        if (!string.IsNullOrWhiteSpace(c.City)) Caption(g, c.City!, r.Left + p, r.Top + p + 10);
+        var side = CardLook.Now?.Look.Text?.Align switch { "center" => StringAlignment.Center, "right" => StringAlignment.Far, _ => StringAlignment.Near };
+        var sx = side switch { StringAlignment.Center => r.Left + w / 2, StringAlignment.Far => r.Right - p, _ => r.Left + p };
+        if (!string.IsNullOrWhiteSpace(c.City)) Text(g, c.City!.ToUpper(Tr), sx, r.Top + p + 10, 11, _sub, FontStyle.Bold, side);
         var hm = now.ToString("HH:mm"); var ss = now.ToString("ss");
         var top = r.Top + p + (string.IsNullOrWhiteSpace(c.City) ? 0 : 14);
         var dateH = date ? Math.Max(14, Math.Min(18, h * 0.1f)) + 10 : 0;
@@ -97,12 +101,13 @@ static class WidgetPreview
         float Width(float s) => Measure(g, hm, s) + (sec ? 6 + Measure(g, ss, s * 0.3f, "Segoe UI") : 0);
         while (size > 12 && Width(size) > w - 2 * p) size *= 0.94f;
         var base0 = (top + bottom) / 2 + size * 0.36f;
-        Text(g, hm, r.Left + p - size * 0.03f, base0, size, _ink, family: "Segoe UI Light");
-        if (sec) Text(g, ss, r.Left + p + Measure(g, hm, size) + 6, base0, size * 0.3f, _sub);
+        var x0 = side switch { StringAlignment.Center => sx - Width(size) / 2, StringAlignment.Far => sx - Width(size), _ => sx - size * 0.03f };
+        Text(g, hm, x0, base0, size, _ink, family: "Segoe UI Light");
+        if (sec) Text(g, ss, (side == StringAlignment.Near ? sx : x0) + Measure(g, hm, size) + 6, base0, size * 0.3f, _sub);
         if (date)
         {
             var ds = Math.Max(12, Math.Min(16, h * 0.09f));
-            Text(g, now.ToString(w < 220 ? "d MMM ddd" : "d MMMM dddd", Tr), r.Left + p, r.Bottom - p - barH, ds, _ink, FontStyle.Regular, maxW: w - 2 * p, family: "Segoe UI Semibold");
+            Text(g, now.ToString(w < 220 ? "d MMM ddd" : "d MMMM dddd", Tr), sx, r.Bottom - p - barH, ds, _ink, FontStyle.Regular, side, maxW: w - 2 * p, family: "Segoe UI Semibold");
         }
         if (sec)
         {
@@ -231,16 +236,73 @@ static class WidgetPreview
             g.DrawArc(pen, r.Left + p - 1, r.Bottom - p - 12, 14, 14, -60, 300);
     }
 
-    static void PluginCard(Graphics g, Tile t, RectangleF r, Theme th, DeckServer? srv)
+    /// <summary>Hazır bir örnek değerle çizilmiş kart; değer yoksa basılan bir düğme.</summary>
+    public static void Sample(Graphics g, PluginValue? v, string name, RectangleF r, Theme th)
     {
-        var v = t.Plugin is null ? null : srv?.Plugins.Value(t.Plugin);
+        _ink = Ui.ParseColor(th.Text) ?? Deck.Ink;
+        _sub = Ui.ParseColor(th.SubText) ?? Deck.Muted;
+        var was = CardAlpha;
+        CardAlpha = 255;
+        try
+        {
+            if (v is not null) { PluginCard(g, new Tile { Kind = "plugin", Label = name }, r, th, null, v); return; }
+            Frame(g, r, th, null, 0.1f);
+            Fx.Glyph(g, "\uE77F", r.Height * 0.34f, Ui.ParseColor(th.Accent) ?? Deck.Accent, new RectangleF(r.X, r.Y + r.Height * 0.12f, r.Width, r.Height * 0.44f));
+            Text(g, name, r.X + r.Width / 2, r.Bottom - r.Height * 0.2f, 17, _ink, align: StringAlignment.Center, maxW: r.Width - 28, family: "Segoe UI Semibold");
+        }
+        finally { CardAlpha = was; }
+    }
+
+    static void PluginCard(Graphics g, Tile t, RectangleF r, Theme th, DeckServer? srv, PluginValue? sample = null)
+    {
+        var v = sample ?? (t.Plugin is null ? null : srv?.Plugins.Value(t.Plugin));
         var item = srv?.Plugins.Find(t.Plugin?.Plugin)?.Data.FirstOrDefault(d => d.Id == t.Plugin?.Item);
-        var color = Ui.ParseColor(v?.Color) ?? Ui.ParseColor(t.Color) ?? Ui.ParseColor(th.Accent) ?? Deck.Accent;
-        Frame(g, r, th, color, 0.1f);
+        var data = sample?.Rich ?? srv?.Plugins.Rich(v, t.Plugin);
+        // Düğmeler kartın gerçek ölçüsüne göre yer tutar, kartın içi kalan alana çizilir
+        var real = CardLook.Now?.Real ?? r;
+        var (right, bottom) = CardButtons.Inset(t.Plugin?.Buttons?.Count ?? 0, real.Width, real.Height);
+        var inner = new RectangleF(r.X, r.Y, r.Width - right / CardLook.S, r.Height - bottom / CardLook.S);
+        void Buttons(bool picture, Color? tint)
+        {
+            if (srv is null || (right == 0 && bottom == 0)) return;
+            var st = CardLook.Now?.Outside(g);
+            CardTouch.Buttons(g, t, real, th, tint, picture, srv);
+            if (st is not null) g.Restore(st);
+        }
+        var mood = srv?.Plugins.Mood(t);
+        var name = CardLook.Now?.NoTitle == true ? "" : t.Label ?? item?.Name ?? T("Plugin");
+        if (mood is { Kind: "wait" or "fail" })
+        {
+            var edge = mood.Kind == "wait" ? Ui.ParseColor(t.Color) : RichCard.StateColor(mood.Tone, th);
+            Frame(g, r, th, edge, 0.1f);
+            RichCard.DrawMood(g, mood, name, r, th, inner);
+            if (mood.Tap) CardTouch.Add(t, new CardZone(t.Id + "!", real, null, null, false));
+            Buttons(false, edge);
+            return;
+        }
+        if (data is { } rich && rich.View(t.Plugin?.View) != "number")
+        {
+            var own = Ui.ParseColor(v?.Color) ?? Ui.ParseColor(t.Color);
+            // Eskimiş bilginin kırmızısı da eskimiştir, çerçeveye vurulmaz
+            var tint = mood is null ? RichCard.Tint(rich, th, own) : Ui.ParseColor(t.Color);
+            Frame(g, r, th, tint, 0.1f);
+            RichCard.Draw(g, rich, t.Plugin?.View, name, own, r, th, inner, Touchable(t, rich, srv!, real, right, bottom), tint, mood);
+            Buttons(rich.Layout == "image" && rich.Image is not null, tint);
+            return;
+        }
+        var color = Ui.ParseColor(v?.Color) ?? Ui.ParseColor(t.Color) ?? (data is { } num ? RichCard.Tint(num, th, null) : null) ?? Ui.ParseColor(th.Accent) ?? Deck.Accent;
+        Frame(g, r, th, mood is null ? color : Ui.ParseColor(t.Color), 0.1f);
+        r = inner;
         float w = r.Width, h = r.Height, p = w < 200 ? 14 : 18;
-        Caption(g, t.Label ?? item?.Name ?? T("Plugin"), r.Left + p, r.Top + p + 10, maxW: w - 2 * p);
+        var age = 0f;
+        if (mood is not null)
+        {
+            (color, _ink, _sub) = (RichCard.Faded(color, th), RichCard.Faded(_ink, th), RichCard.Faded(_sub, th));
+            age = RichCard.DrawAge(g, mood, r, th) + 8;
+        }
+        Caption(g, t.Label ?? item?.Name ?? T("Plugin"), r.Left + p, r.Top + p + 10, maxW: w - 2 * p - age);
         var value = v?.Value ?? (item is null ? T("no plugin") : "…");
-        var size = Math.Min(h * 0.3f, 56);
+        var size = Math.Min(h * 0.3f * CardLook.S, 56);
         while (size > 12 && Measure(g, value, size, "Segoe UI Semibold") > w - 2 * p) size *= 0.92f;
         var hasBar = v?.Percent is not null;
         var cy = r.Top + h / 2 + size * 0.3f - (hasBar ? 4 : 0);
@@ -252,7 +314,13 @@ static class WidgetPreview
             using (var b = new SolidBrush(A(_sub, 0.15f))) g.FillRectangle(b, r.Left + p, y, w - 2 * p, 4);
             using (var b = new SolidBrush(color)) g.FillRectangle(b, r.Left + p, y, (w - 2 * p) * (float)v!.Percent!.Value, 4);
         }
+        Buttons(false, color);
     }
+
+    /// <summary>Satırlarına dokunulan kartta o satırların eylemi; yer yoksa ya da başka çizim seçiliyse boş.</summary>
+    static RowTouch? Touchable(Tile t, PluginRich d, DeckServer srv, RectangleF real, float right, float bottom) =>
+        t.Plugin is { RowTap: true } s && d.Layout is "list" or "status" && d.View(s.View) == d.Layout && CardButtons.RowsFit(real.Width - right, real.Height - bottom)
+        && srv.Plugins.RowAction(s) is { } act ? new RowTouch(t, Jobs.RowIcon(act), d.Layout == "status" && s.RowAsk != false) : null;
 
     static string Deg(JsonNode? n) => n is null ? "–" : $"{n.GetValue<int>()}°";
 
@@ -342,7 +410,7 @@ static class WidgetPreview
         if (w > 200) Text(g, $"↑{Deg(n["hi"])}  ↓{Deg(n["lo"])}", r.Right - p, r.Top + p + 10 * k, 12 * k, _sub, align: StringAlignment.Far, family: "Segoe UI Semibold");
     }
 
-    static float Wk(RectangleF r) => Math.Clamp(Math.Min(r.Width / 131f, r.Height / 183f), 0.8f, 1.5f);
+    static float Wk(RectangleF r) => Math.Clamp(Math.Min(r.Width / 131f, r.Height / 183f) * CardLook.S, 0.8f, 1.5f);
 
     static void WeatherCardIcon(Graphics g, RectangleF r, string kind, float p, float k, float big)
     {

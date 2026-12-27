@@ -80,9 +80,14 @@ static class Fx
 
     public static void ClearToParent(Control c, Graphics g)
     {
-        var bg = c.Parent?.BackColor ?? Ui.Panel;
-        if (bg.A < 255) bg = Ui.Panel;
-        g.Clear(bg);
+        g.Clear(Under(c));
+    }
+
+    /// <summary>Denetimin altında gerçekte görünen renk; saydam kutular atlanır.</summary>
+    public static Color Under(Control c)
+    {
+        for (var p = c.Parent; p is not null; p = p.Parent) if (p.BackColor.A == 255) return p.BackColor;
+        return Ui.Panel;
     }
 
     public static class I
@@ -115,6 +120,9 @@ public class ModernButton : Button
     public string? Glyph { get => _glyph; set { _glyph = value; Invalidate(); } }
 
     [DefaultValue(8)] public int Radius { get; set; } = 8;
+
+    /// <summary>Simge üstte, yazı altta.</summary>
+    [DefaultValue(false)] public bool Stacked { get; set; }
 
     public ModernButton()
     {
@@ -178,6 +186,13 @@ public class ModernButton : Button
             if (!fill.IsEmpty) using (var b = new SolidBrush(fill)) g.FillPath(b, path);
             if (!border.IsEmpty) using (var p = new Pen(border, 1)) g.DrawPath(p, path);
             if (Focused && ShowFocusCues) using (var p = new Pen(Ui.Cyan, 1.5f)) g.DrawPath(p, path);
+        }
+        if (Stacked)
+        {
+            if (_glyph is not null) Fx.Glyph(g, _glyph, 18, _hover ? Ui.Cyan : Ui.Ink2, new RectangleF(0, 6, Width, 24));
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(2, 30, Width - 4, 20), ink,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            return;
         }
         var hasText = !string.IsNullOrEmpty(Text);
         var textW = hasText ? TextRenderer.MeasureText(Text, Font).Width : 0;
@@ -461,8 +476,7 @@ public class CardStack : FlowLayoutPanel
     protected override void OnPaintBackground(PaintEventArgs e)
     {
         var g = e.Graphics;
-        var outer = Parent?.BackColor ?? Ui.Panel;
-        if (outer.A < 255) outer = Ui.Panel;
+        var outer = Fx.Under(this);
         g.Clear(outer);
         g.SmoothingMode = SmoothingMode.AntiAlias;
         using var path = Fx.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), 12);
@@ -487,8 +501,7 @@ public class ModernTextBox : TextBox
         protected override void OnPaintBackground(PaintEventArgs e)
         {
             var g = e.Graphics;
-            var outer = Parent?.BackColor ?? Ui.Panel;
-            if (outer.A < 255) outer = Ui.Panel;
+            var outer = Fx.Under(this);
             g.Clear(outer);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             using var path = Fx.Round(new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f), 9);
@@ -536,7 +549,17 @@ public class ModernTextBox : TextBox
             LayoutInHost();
         }
         finally { _wrapping = false; }
+        // Pencere açıkken eklenirse Windows Forms kutuyu iş bitince yeniden dış panele bağlıyor; geri alıyoruz.
+        if (parent.IsHandleCreated)
+            parent.BeginInvoke(() =>
+            {
+                if (IsDisposed || Parent != _host || !_host.IsHandleCreated || !IsHandleCreated) return;
+                SetParent(Handle, _host.Handle);
+                LayoutInHost();
+            });
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr SetParent(IntPtr child, IntPtr parent);
 
     void LayoutInHost()
     {
@@ -671,7 +694,7 @@ public class ScrollPanel : Control
 
     void OnChildWheel(object? sender, MouseEventArgs e)
     {
-        if (sender is ComboBox { DroppedDown: true } || sender is ModernStepper { Focused: true } || sender is FlatSlider) return;
+        if (sender is ComboBox { DroppedDown: true } || sender is ModernStepper { Focused: true } || sender is FlatSlider || sender is IconGrid { Scrolls: true }) return;
         if (sender is ComboBox cb && !cb.DroppedDown && e is HandledMouseEventArgs h0) h0.Handled = true;
         ScrollBy(-e.Delta / 2);
         if (e is HandledMouseEventArgs h) h.Handled = true;

@@ -16,8 +16,14 @@ public sealed class AppSettings
     public string? ObsPassword { get; set; }
     public string? HaUrl { get; set; }
     public string? HaToken { get; set; }
+    public string? DiscordMode { get; set; }
+    public string? DiscordToken { get; set; }
+    public string? DiscordUser { get; set; }
+    public string? DiscordMuteKeys { get; set; }
+    public string? DiscordDeafenKeys { get; set; }
 
     static string? _path;
+    static readonly object _saving = new();
     public static AppSettings Current { get; private set; } = new();
 
     public static void Load(string configDir)
@@ -37,7 +43,12 @@ public sealed class AppSettings
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            File.WriteAllText(_path, JsonSerializer.Serialize(Current, new JsonSerializerOptions { WriteIndented = true }));
+            lock (_saving)
+            {
+                // Yarıda kesilirse eski dosya sağlam kalsın diye önce yanına yazılır.
+                File.WriteAllText(_path + ".new", JsonSerializer.Serialize(Current, new JsonSerializerOptions { WriteIndented = true }));
+                File.Move(_path + ".new", _path, true);
+            }
         }
         catch { }
     }

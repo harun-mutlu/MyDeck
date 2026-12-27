@@ -27,9 +27,9 @@ class LiveRenderer(private val d: Float, private val cards: CardPainter) {
         style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND; strokeCap = Paint.Cap.ROUND
     }
     private val text = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val regular = Typeface.create("sans-serif", Typeface.NORMAL)
-    private val medium = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-    private val bold = Typeface.create("sans-serif", Typeface.BOLD)
+    private val regular: Typeface get() = CardLook.regular
+    private val medium: Typeface get() = CardLook.medium
+    private val bold: Typeface get() = CardLook.bold
     private val line = Path()
     private val area = Path()
     private val mask = Path()
@@ -164,7 +164,7 @@ class LiveRenderer(private val d: Float, private val cards: CardPainter) {
 
     private fun graphFull(c: Canvas, t: DeckTile, spec: LiveSpec, plots: List<Plot>, r: RectF, title: String, value: String, unit: String) {
         val w = r.width(); val h = r.height()
-        val k = (h / (183 * d)).coerceIn(0.62f, 1.5f)
+        val k = ((h / (183 * d)) * CardLook.s).coerceIn(0.62f, 1.5f)
         val p = 14 * d * k
         val header = min(h * .25f, 40 * d * k)
         val valueSize = min(header * .80f, 32 * d * k)
@@ -203,7 +203,7 @@ class LiveRenderer(private val d: Float, private val cards: CardPainter) {
 
     private fun graphTall(c: Canvas, t: DeckTile, spec: LiveSpec, plots: List<Plot>, r: RectF, title: String, value: String, unit: String) {
         val w = r.width(); val h = r.height()
-        val k = min(w / (131 * d), h / (183 * d)).coerceIn(0.62f, 1.5f)
+        val k = (min(w / (131 * d), h / (183 * d)) * CardLook.s).coerceIn(0.62f, 1.5f)
         val p = 14 * d * k
         label(c, title, r.left + p, r.top + p + 11 * d * k, max(9 * d, 11 * d * k))
         big(c, value, unit, r.left + p, r.top + p + 47 * d * k, 32 * d * k)
@@ -226,7 +226,7 @@ class LiveRenderer(private val d: Float, private val cards: CardPainter) {
 
     private fun graphStrip(c: Canvas, t: DeckTile, spec: LiveSpec, plots: List<Plot>, r: RectF, title: String, value: String, unit: String) {
         val h = r.height()
-        val k = (h / (120 * d)).coerceIn(0.62f, 1.5f)
+        val k = ((h / (120 * d)) * CardLook.s).coerceIn(0.62f, 1.5f)
         val p = 14 * d * k
         val header = 40 * d * k
         val valueSize = 32 * d * k
@@ -509,6 +509,7 @@ class LiveRenderer(private val d: Float, private val cards: CardPainter) {
     }
 
     private fun label(c: Canvas, s: String, x: Float, y: Float, size: Float = 11 * d) {
+        if (CardLook.now?.noTitle == true) return
         text.typeface = bold; text.textSize = size; text.color = sub; text.textAlign = Paint.Align.LEFT
         text.letterSpacing = 0.12f
         c.drawText(s.uppercase(TR), x, y, text)

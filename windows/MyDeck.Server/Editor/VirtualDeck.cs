@@ -57,6 +57,7 @@ sealed class VirtualDeck : DarkForm
         _canvas.Slid += (t, v) => _server.SetSlider(t, v);
         _canvas.SlideMuteClicked += t => _server.ToggleSliderMute(t);
         _canvas.MediaCommand += (t, cmd, v) => { _server.MediaCommand(t, cmd, v); _canvas.Invalidate(); };
+        _canvas.ZonePressed += (t, z) => _ = OnZone(t, z);
         _canvas.TimerFinished += t => _server.TimerFinished(t);
         Controls.Add(_canvas);
         Controls.Add(bar);
@@ -65,13 +66,21 @@ sealed class VirtualDeck : DarkForm
         StylePin();
         LoadProfile();
 
-        _tick.Tick += (_, _) => { _canvas.TickTimers(); _canvas.Invalidate(); };
+        _tick.Tick += (_, _) =>
+        {
+            // Dönen işaret akıcı dönsün; iş bitince eski hızına iner
+            var pace = CardRuns.Any ? 50 : _pace;
+            if (_tick.Interval != pace) _tick.Interval = pace;
+            _canvas.TickTimers();
+            _canvas.Invalidate();
+        };
         _tick.Start();
         server.ProfileReloaded += OnProfileReloaded;
         server.ExternalGoTo += OnExternalGoTo;
         server.SmartPage += OnSmartPage;
         server.VarChanged += OnVarChanged;
         server.DeviceSizeChanged += OnDeviceSize;
+        server.Plugins.ValueChanged += OnPluginValue;
         FormClosed += (_, _) =>
         {
             _tick.Stop();
@@ -80,6 +89,7 @@ sealed class VirtualDeck : DarkForm
             server.SmartPage -= OnSmartPage;
             server.VarChanged -= OnVarChanged;
             server.DeviceSizeChanged -= OnDeviceSize;
+            server.Plugins.ValueChanged -= OnPluginValue;
             _open = null;
         };
     }
@@ -117,7 +127,7 @@ sealed class VirtualDeck : DarkForm
         _prev.Enabled = _next.Enabled = !page.Folder && swipe.Count > 1;
 
         var fast = page.Tiles.Any(t => t.Gif is not null || t.Kind is "clock" or "timer" or "media" or "slider" || t.IsLive);
-        _tick.Interval = page.Tiles.Any(t => t.Gif is not null) ? 70 : fast ? 250 : 1000;
+        _tick.Interval = _pace = page.Tiles.Any(t => t.Gif is not null) ? 70 : fast ? 250 : 1000;
         _canvas.Invalidate();
     }
 
@@ -160,6 +170,34 @@ sealed class VirtualDeck : DarkForm
         _server.Press(t, gesture, text => BeginInvoke(() => Flash(text)));
         if (gesture != "tap" || t.Kind == "toggle") _ = RedrawSoon();
     }
+
+    int _pace = 250;
+
+    async Task OnZone(Tile t, CardZone z)
+    {
+        // Hata veren karta dokunuldu: yeniden dener, sonucunu kartın kendisi gösterir
+        if (z.Button is null && z.Row is null) { await _server.PressCard(t, null, null); return; }
+        var run = CardRuns.Tap(z.Key, z.Ask);
+        _tick.Interval = 50;
+        _canvas.Invalidate();
+        if (!run) return;
+        switch (z.Button is { } n ? t.Plugin?.Buttons?.ElementAtOrDefault(n)?.Action : null)
+        {
+            case { Type: "page" or "folder" } a: CardRuns.Done(z.Key, true, false); GoTo(a.Page, a.Type == "folder"); return;
+            case { Type: "back" }: CardRuns.Done(z.Key, true, false); Back(); return;
+        }
+        var error = await Task.Run(() => _server.PressCard(t, z.Button, z.Row));
+        CardRuns.Done(z.Key, error is null, z.Row is not null && _server.Plugins.Value(t.Plugin!)?.Rich?.Layout == "list");
+        if (IsDisposed) return;
+        if (!string.IsNullOrEmpty(error)) Flash(error);
+        _canvas.Invalidate();
+    }
+
+    void OnPluginValue(string key, PluginValue? _) => Ui_(() =>
+    {
+        foreach (var t in _canvas.Page?.Tiles ?? new()) if (t.Kind == "plugin" && t.Plugin is not null && PluginHost.Key(t.Plugin) == key) CardRuns.Fresh(t.Id);
+        _canvas.Invalidate();
+    });
 
     async Task RedrawSoon()
     {

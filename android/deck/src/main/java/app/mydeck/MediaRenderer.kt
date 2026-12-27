@@ -28,9 +28,9 @@ class MediaRenderer(private val d: Float, private val cards: CardPainter) {
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val artPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val text = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val regular = Typeface.create("sans-serif", Typeface.NORMAL)
-    private val medium = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-    private val bold = Typeface.create("sans-serif", Typeface.BOLD)
+    private val regular: Typeface get() = CardLook.regular
+    private val medium: Typeface get() = CardLook.medium
+    private val bold: Typeface get() = CardLook.bold
     private val path = Path()
     private val rect = RectF()
     private val m = Matrix()
@@ -65,7 +65,8 @@ class MediaRenderer(private val d: Float, private val cards: CardPainter) {
         val fade = (MediaStore.artAge(spec.key) / 350f).coerceIn(0f, 1f)
         val prev = if (fade < 1f) MediaStore.previousArt(spec.key) else null
         val w = r.width(); val h = r.height()
-        val small = w < 200 * d; val short = h < 200 * d
+        // Düzen kartın gerçek boyuna göre seçilir; büyütülmüş yazı düzeni değiştirmesin
+        val small = w * CardLook.s < 200 * d; val short = h * CardLook.s < 200 * d
 
         when {
             t.id == "yenisayfa-4d2509" -> customPlayer(c, t, r, info, prev, fade, spec, list, tint)
@@ -97,7 +98,7 @@ class MediaRenderer(private val d: Float, private val cards: CardPainter) {
 
     private fun cover(c: Canvas, t: DeckTile, r: RectF, th: Theme, info: MediaStore.Info, prev: Bitmap?, fade: Float,
                       spec: MediaSpec, list: ArrayList<Hit>, tint: Int) {
-        val k = (r.height() / (120 * d)).coerceIn(0.7f, 1.2f)
+        val k = ((r.height() / (120 * d)) * CardLook.s).coerceIn(0.7f, 1.2f)
         val ink = if (CardPainter.lum(ink) > 0.5f) ink else Color.WHITE
         val side = max(r.width(), r.height())
         rect.set(r.centerX() - side / 2, r.centerY() - side / 2, r.centerX() + side / 2, r.centerY() + side / 2)
@@ -144,7 +145,7 @@ class MediaRenderer(private val d: Float, private val cards: CardPainter) {
 
     private fun player(c: Canvas, t: DeckTile, r: RectF, info: MediaStore.Info, prev: Bitmap?, fade: Float,
                        spec: MediaSpec, list: ArrayList<Hit>, tint: Int) {
-        val k = (r.height() / (183 * d)).coerceIn(0.7f, 1.5f)
+        val k = ((r.height() / (183 * d)) * CardLook.s).coerceIn(0.7f, 1.5f)
         val p = 12 * d * k
         val barY = r.bottom - (if (spec.times) 26 else 12) * d * k
         val size = min(29 * d * k, r.height() * 0.18f)
@@ -169,7 +170,7 @@ class MediaRenderer(private val d: Float, private val cards: CardPainter) {
 
     private fun square(c: Canvas, t: DeckTile, r: RectF, info: MediaStore.Info, prev: Bitmap?, fade: Float,
                        spec: MediaSpec, list: ArrayList<Hit>, tint: Int) {
-        val k = min(r.height() / (183 * d), r.width() / (276 * d)).coerceIn(0.7f, 1.5f)
+        val k = (min(r.height() / (183 * d), r.width() / (276 * d)) * CardLook.s).coerceIn(0.7f, 1.5f)
         val p = 12 * d * k
         val barY = r.bottom - (if (spec.times) 26 else 12) * d * k
         val size = min(29 * d * k, r.height() * 0.16f)
@@ -192,7 +193,7 @@ class MediaRenderer(private val d: Float, private val cards: CardPainter) {
 
     private fun tall(c: Canvas, t: DeckTile, r: RectF, th: Theme, info: MediaStore.Info, prev: Bitmap?, fade: Float,
                      spec: MediaSpec, list: ArrayList<Hit>, tint: Int) {
-        val k = min(r.width() / (150 * d), r.height() / (183 * d)).coerceIn(0.7f, 1.3f)
+        val k = (min(r.width() / (150 * d), r.height() / (183 * d)) * CardLook.s).coerceIn(0.7f, 1.3f)
         val p = 12 * d * k
         val size = min(29 * d * k, r.width() * 0.13f)
         val cy = r.bottom - p - size - 4 * d * k
@@ -213,7 +214,7 @@ class MediaRenderer(private val d: Float, private val cards: CardPainter) {
 
     private fun strip(c: Canvas, t: DeckTile, r: RectF, info: MediaStore.Info, prev: Bitmap?, fade: Float,
                       spec: MediaSpec, list: ArrayList<Hit>, tint: Int) {
-        val k = (r.height() / (110 * d)).coerceIn(0.7f, 1.2f)
+        val k = ((r.height() / (110 * d)) * CardLook.s).coerceIn(0.7f, 1.2f)
         val p = 10 * d * k
         val a = r.height() - 2 * p
         rect.set(r.left + p, r.top + p, r.left + p + a, r.top + p + a)

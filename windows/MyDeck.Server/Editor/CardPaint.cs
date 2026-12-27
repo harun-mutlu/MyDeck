@@ -13,7 +13,7 @@ static class CardPaint
     static SizeF _view;
     static readonly ConditionalWeakTable<Image, Bitmap> Blurred = new();
 
-    public static bool Styled(Theme th) => th.Style is not null || th.Line > 1;
+    public static bool Styled(Theme th) => CardLook.Now is not null || th.Style is not null || th.Line > 1;
 
     public static float Lum(Color c) => (0.299f * c.R + 0.587f * c.G + 0.114f * c.B) / 255f;
 
@@ -22,16 +22,29 @@ static class CardPaint
     static Color Shine(Theme th) => IsLight(th) ? Color.White : Ui.ParseColor(th.Text) ?? Deck.Ink;
 
     // Sayfa çizilmeden önce çağrılır; kullanılacak saydamlığı döndürür.
-    public static int Begin(Theme th, bool wall, Image? still, SizeF view, int alpha)
+    public static int Begin(Theme th, bool wall, Image? still, SizeF view, int alpha, bool frost)
     {
         _wall = wall; _view = view;
-        _frost = th.Style == "frost" && still is not null ? Blurred.GetValue(still, Blur) : null;
+        _frost = frost && still is not null ? Blurred.GetValue(still, Blur) : null;
         return wall && th.Style is not null && IsLight(th) ? Math.Max(alpha, 204) : alpha;
     }
 
     public static void Fill(Graphics g, RectangleF r, Theme th, Color color, int alpha, bool own = false)
     {
-        using var path = Rounded(r, th.Radius);
+        var look = CardLook.Now;
+        if (look is null) { Fill(g, r, th, color, alpha, own, th.Radius, null); return; }
+        var st = look.Outside(g);
+        Fill(g, look.Real, th, color, alpha, own || look.Look.Back is not null, look.Radius, look);
+        g.Restore(st);
+    }
+
+    static void Fill(Graphics g, RectangleF r, Theme th, Color color, int alpha, bool own, float radius, CardLook? look)
+    {
+        using var path = Rounded(r, radius);
+        void Paint(Graphics g, GraphicsPath path, Color color, int alpha)
+        {
+            if (look is not null) look.Paint(g, path, color, alpha); else Solid(g, path, color, alpha);
+        }
         var light = IsLight(th);
         switch (own && th.Style == "outline" ? null : th.Style)
         {
@@ -66,16 +79,16 @@ static class CardPaint
                 Paint(g, path, light ? color : Ui.Mix(color, Color.White, 0.07f), alpha);
                 break;
             case "frost":
-                var tint = Ui.Mix(color, Shine(th), 0.1f);
-                if (_frost is null) { Paint(g, path, tint, alpha); break; }
+                var tint = Ui.Mix(look?.OwnBack == true ? Ui.ParseColor(th.Tile) ?? color : color, Shine(th), 0.1f);
+                if (_frost is null || look?.Look.Back?.Type is "gradient" or "image") { Paint(g, path, tint, alpha); break; }
                 using (var tb = new TextureBrush(_frost, WrapMode.TileFlipXY))
                 {
                     tb.ScaleTransform(_view.Width / _frost.Width, _view.Height / _frost.Height);
                     g.FillPath(tb, path);
                 }
-                Paint(g, path, Color.FromArgb(4, 5, 9), (int)(Math.Clamp(th.WallpaperDim, 0, 80) / 100f * 255));
+                Solid(g, path, Color.FromArgb(4, 5, 9), (int)(Math.Clamp(th.WallpaperDim, 0, 80) / 100f * 255));
                 var a = alpha / 255f * 0.77f;
-                Paint(g, path, tint, (int)((light ? Math.Max(0.76f, a) : a) * 255));
+                Solid(g, path, tint, (int)((light ? Math.Max(0.76f, a) : a) * 255));
                 break;
             default:
                 Paint(g, path, color, alpha);
@@ -85,6 +98,26 @@ static class CardPaint
 
     // accent: kartın kendi rengi var. on: düğme şu an açık.
     public static void Border(Graphics g, RectangleF r, Theme th, Color color, bool accent, bool on, int alpha)
+    {
+        var look = CardLook.Now;
+        if (look is null) { Border(g, r, th, color, accent, on, alpha, th.Radius); return; }
+        var frame = look.Look.Frame;
+        if (frame?.Line == 0) return;
+        var st = look.Outside(g);
+        if (frame?.Line is null && frame?.Color is null) Border(g, look.Real, th, color, accent, on, alpha, look.Radius);
+        else
+        {
+            // Kullanıcının seçtiği renk ve kalınlık olduğu gibi çizilir, stil karışmaz
+            var width = (float)(frame.Line ?? Math.Max(1, th.Line ?? (th.Style == "outline" ? 1.5 : 1)));
+            if (th.Style == "gloss") Glint(g, look.Real, look.Radius, width);
+            using var path = Rounded(RectangleF.Inflate(look.Real, -width / 2, -width / 2), Math.Max(0, look.Radius - width / 2));
+            using var pen = new Pen(Ui.ParseColor(frame.Color) ?? color, width);
+            g.DrawPath(pen, path);
+        }
+        g.Restore(st);
+    }
+
+    static void Border(Graphics g, RectangleF r, Theme th, Color color, bool accent, bool on, int alpha, float radius)
     {
         var line = (float)(th.Line ?? 1);
         var thick = line > 1.5f;
@@ -108,46 +141,48 @@ static class CardPaint
                 break;
         }
         if (on || thick) a = 255;
-        if (th.Style == "gloss")
-        {
-            var i = width + 0.5f;
-            var h = Math.Min(r.Height * 0.3f, 22);
-            using var inner = Rounded(RectangleF.Inflate(r, -i, -i), Math.Max(0, th.Radius - i));
-            using var lg = new LinearGradientBrush(new PointF(0, r.Top - 1), new PointF(0, r.Top + h), Color.FromArgb(66, Color.White), Color.FromArgb(0, Color.White));
-            using var hp = new Pen(lg, 1);
-            var st = g.Save();
-            g.SetClip(new RectangleF(r.Left, r.Top, r.Width, h - 1), CombineMode.Intersect);
-            g.DrawPath(hp, inner);
-            g.Restore(st);
-        }
-        using var path = Rounded(RectangleF.Inflate(r, -width / 2, -width / 2), Math.Max(0, th.Radius - width / 2));
+        if (th.Style == "gloss") Glint(g, r, radius, width);
+        using var path = Rounded(RectangleF.Inflate(r, -width / 2, -width / 2), Math.Max(0, radius - width / 2));
         using var pen = new Pen(Color.FromArgb(a, color), width);
         g.DrawPath(pen, path);
     }
 
+    static void Glint(Graphics g, RectangleF r, float radius, float width)
+    {
+        var i = width + 0.5f;
+        var h = Math.Min(r.Height * 0.3f, 22);
+        using var inner = Rounded(RectangleF.Inflate(r, -i, -i), Math.Max(0, radius - i));
+        using var lg = new LinearGradientBrush(new PointF(0, r.Top - 1), new PointF(0, r.Top + h), Color.FromArgb(66, Color.White), Color.FromArgb(0, Color.White));
+        using var hp = new Pen(lg, 1);
+        var st = g.Save();
+        g.SetClip(new RectangleF(r.Left, r.Top, r.Width, h - 1), CombineMode.Intersect);
+        g.DrawPath(hp, inner);
+        g.Restore(st);
+    }
+
     // Kartların altına gölge. Kartların içi kapalı tutulur ki saydam kart kararmasın.
-    public static void Shadows(Graphics g, IEnumerable<RectangleF> rects, Theme th)
+    public static void Shadows(Graphics g, IEnumerable<(RectangleF Area, int Radius)> rects, Theme th)
     {
         const int Steps = 10;
         var list = rects.ToList();
         var each = (IsLight(th) ? 66 : 190) / (float)Steps;
         var st = g.Save();
-        foreach (var r in list)
-            using (var p = Rounded(r, th.Radius)) g.SetClip(p, CombineMode.Exclude);
+        foreach (var (r, rad) in list)
+            using (var p = Rounded(r, rad)) g.SetClip(p, CombineMode.Exclude);
         using var b = new SolidBrush(Color.FromArgb(Math.Max(1, (int)each), Color.Black));
-        foreach (var r in list)
+        foreach (var (r, rad) in list)
             for (var i = 0; i < Steps; i++)
             {
                 var grow = 10 - i * 2f;
                 var s = RectangleF.Inflate(r, grow, grow);
                 s.Offset(0, 4);
-                using var p = Rounded(s, Math.Max(1, th.Radius + grow));
+                using var p = Rounded(s, Math.Max(1, rad + grow));
                 g.FillPath(b, p);
             }
         g.Restore(st);
     }
 
-    static void Paint(Graphics g, GraphicsPath path, Color color, int alpha)
+    static void Solid(Graphics g, GraphicsPath path, Color color, int alpha)
     {
         using var b = new SolidBrush(Color.FromArgb(Math.Clamp(alpha, 0, 255), color));
         g.FillPath(b, path);

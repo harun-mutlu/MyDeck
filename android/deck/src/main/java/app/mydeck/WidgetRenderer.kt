@@ -21,15 +21,16 @@ import kotlin.math.min
 import kotlin.math.sin
 
 class WidgetRenderer(private val d: Float, context: android.content.Context, private val cards: CardPainter) {
+    val rich = RichCard(d)
     private val weatherArtwork by lazy { WeatherArtwork(context.applicationContext) }
 
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val text = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val light = Typeface.create("sans-serif-light", Typeface.NORMAL)
-    private val regular = Typeface.create("sans-serif", Typeface.NORMAL)
-    private val medium = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-    private val bold = Typeface.create("sans-serif", Typeface.BOLD)
+    private val light: Typeface get() = CardLook.light
+    private val regular: Typeface get() = CardLook.regular
+    private val medium: Typeface get() = CardLook.medium
+    private val bold: Typeface get() = CardLook.bold
     private val rect = RectF()
     private val path = Path()
     private val TR: Locale get() = if (I18n.lang == "tr") Locale("tr", "TR") else Locale.US
@@ -57,6 +58,7 @@ class WidgetRenderer(private val d: Float, context: android.content.Context, pri
     }
 
     private fun caption(c: Canvas, s: String, x: Float, y: Float, align: Paint.Align = Paint.Align.LEFT, size: Float = 11 * d, maxW: Float = 0f) {
+        if (CardLook.now?.noTitle == true) return
         text.typeface = bold; text.textSize = size; text.color = sub; text.textAlign = align
         text.letterSpacing = 0.12f
         var str = s.uppercase(TR)
@@ -93,7 +95,9 @@ class WidgetRenderer(private val d: Float, context: android.content.Context, pri
         val p = if (w < 200 * d) 12 * d else 18 * d
         val accent = t.color ?: th.accent
         val city = spec.city
-        if (!city.isNullOrEmpty()) caption(c, city, r.left + p, r.top + p + 10 * d)
+        val side = when (CardLook.now?.align) { "center" -> Paint.Align.CENTER; "right" -> Paint.Align.RIGHT; else -> Paint.Align.LEFT }
+        val sx = when (side) { Paint.Align.CENTER -> r.centerX(); Paint.Align.RIGHT -> r.right - p; else -> r.left + p }
+        if (!city.isNullOrEmpty()) caption(c, city, sx, r.top + p + 10 * d, side)
         val hm = "${two(cal.get(Calendar.HOUR_OF_DAY))}:${two(cal.get(Calendar.MINUTE))}"
         val ss = two(cal.get(Calendar.SECOND))
         val top = r.top + p + (if (city.isNullOrEmpty()) 0f else 14 * d)
@@ -109,15 +113,17 @@ class WidgetRenderer(private val d: Float, context: android.content.Context, pri
         }
         while (size > 12 * d && width(size) > w - 2 * p) size *= 0.94f
         val base = (top + bottom) / 2 + size * 0.36f
-        put(c, hm, r.left + p - size * 0.03f, base, size, ink, light)
+        val x0 = when (side) { Paint.Align.CENTER -> sx - width(size) / 2; Paint.Align.RIGHT -> sx - width(size); else -> sx - size * 0.03f }
+        text.typeface = light
+        put(c, hm, x0, base, size, ink, light)
         if (spec.sec) {
             text.textSize = size; val hw = text.measureText(hm)
-            put(c, ss, r.left + p + hw + 6 * d, base, size * 0.3f, sub, regular)
+            put(c, ss, (if (side == Paint.Align.LEFT) sx else x0) + hw + 6 * d, base, size * 0.3f, sub, regular)
         }
         if (spec.date) {
             val ds = max(12 * d, min(16 * d, h * 0.09f))
             val fmt = SimpleDateFormat(if (w < 220 * d) "d MMM EEE" else "d MMMM EEEE", TR).apply { timeZone = cal.timeZone }
-            put(c, fmt.format(cal.time), r.left + p, r.bottom - p - barH, ds, ink, medium, maxW = w - 2 * p)
+            put(c, fmt.format(cal.time), sx, r.bottom - p - barH, ds, ink, medium, side, maxW = w - 2 * p)
         }
         if (spec.sec) {
             val y = r.bottom - p * 0.75f
@@ -231,13 +237,51 @@ class WidgetRenderer(private val d: Float, context: android.content.Context, pri
     fun drawPlugin(c: Canvas, t: DeckTile, r: RectF, th: Theme, alpha: Int): Long {
         ink = th.text; sub = th.sub
         val v = PluginStore.get(t.id)
-        val color = v?.color ?: t.color ?: th.accent
-        frame(c, r, th, color, 0.1f, alpha)
+        val data = v?.rich
+        // Düğmeler kartın gerçek ölçüsüne göre yer tutar, kartın içi kalan alana çizilir
+        val look = CardLook.now
+        card.set(r); look?.realOf(card)
+        CardRuns.clearZones(t.id)
+        val (right, bottom) = CardButtons.inset(t.buttons.size, card.width() / d, card.height() / d)
+        val inner = RectF(r.left, r.top, r.right - right * d / CardLook.s, r.bottom - bottom * d / CardLook.s)
+        fun buttons(picture: Boolean, tint: Int?): Long {
+            if (right > 0 || bottom > 0) if (look != null) look.outside(c) { cardButtons(c, t, it, th, tint, picture) } else cardButtons(c, t, card, th, tint, picture)
+            return CardRuns.wait(t.id)
+        }
+        val mood = v?.mood
+        val name = if (CardLook.now?.noTitle == true) "" else t.label ?: t.pv ?: I18n.t("Plugin")
+        if (mood != null && mood.kind != "old") {
+            val edge = if (mood.kind == "wait") t.color else RichCard.stateColor(mood.tone, th)
+            frame(c, r, th, edge, 0.1f, alpha)
+            rich.drawMood(c, t.id, mood, name, r, th, inner)
+            if (mood.tap) CardRuns.addZone(t.id, CardZone(t.id + "!", RectF(0f, 0f, card.width(), card.height()), -1, null, false))
+            return buttons(false, edge)
+        }
+        if (data != null) {
+            val view = data.view(t.pvView)
+            if (view != "number") {
+                val own = v.color ?: t.color
+                // Eskimiş bilginin kırmızısı da eskimiştir, çerçeveye vurulmaz
+                val tint = if (mood == null) RichCard.tint(data, th, own) else t.color
+                val rows = t.rows?.takeIf { (data.layout == "list" || data.layout == "status") && view == data.layout && data.items.isNotEmpty() && CardButtons.rowsFit(card.width() / d - right, card.height() / d - bottom) }
+                frame(c, r, th, tint, 0.1f, alpha)
+                rich.draw(c, t.id, data, view, name, own, r, th, inner, rows, tint, card, mood)
+                return buttons(data.layout == "image" && data.image != null, tint)
+            }
+        }
+        var color = v?.color ?: t.color ?: data?.let { RichCard.tint(it, th, null) } ?: th.accent
+        frame(c, r, th, if (mood == null) color else t.color, 0.1f, alpha)
+        r.set(inner)
         val w = r.width(); val h = r.height()
         val p = if (w < 200 * d) 14 * d else 18 * d
-        caption(c, t.label ?: t.pv ?: I18n.t("Plugin"), r.left + p, r.top + p + 10 * d)
+        var age = 0f
+        if (mood != null) {
+            color = RichCard.faded(color, th); ink = RichCard.faded(ink, th); sub = RichCard.faded(sub, th)
+            age = rich.drawAge(c, mood, r, th) + 8 * d
+        }
+        caption(c, t.label ?: t.pv ?: I18n.t("Plugin"), r.left + p, r.top + p + 10 * d, maxW = if (age > 0) w - 2 * p - age else 0f)
         val value = v?.v ?: "…"
-        var size = min(h * 0.3f, 56 * d)
+        var size = min(h * 0.3f * CardLook.s, 56 * d)
         text.typeface = medium
         while (size > 12 * d) { text.textSize = size; if (text.measureText(value) <= w - 2 * p) break; size *= 0.92f }
         val hasBar = v?.pct != null
@@ -249,7 +293,25 @@ class WidgetRenderer(private val d: Float, context: android.content.Context, pri
             fill.color = withAlpha(sub, 0.15f); c.drawRect(r.left + p, y, r.right - p, y + 4 * d, fill)
             fill.color = color; c.drawRect(r.left + p, y, r.left + p + (w - 2 * p) * v!!.pct!!, y + 4 * d, fill)
         }
-        return 0
+        return buttons(false, color)
+    }
+
+    private val card = RectF()
+    private val keys = ButtonPaint()
+
+    private fun cardButtons(c: Canvas, t: DeckTile, real: RectF, th: Theme, tint: Int?, picture: Boolean) {
+        keys.dress(th, tint, picture, d)
+        val spots = CardButtons.place(t.buttons.map { keys.wide(it.label, 14f) }, real.width() / d, real.height() / d)
+        c.save()
+        c.translate(real.left, real.top); c.scale(d, d)
+        for (i in spots.indices) {
+            val b = t.buttons[i]
+            val q = spots[i].area
+            val key = CardRuns.button(t.id, i)
+            keys.button(c, q, b.label, b.icon, b.plain, spots[i].shape, CardRuns.state(key), CardRuns.pressed == key)
+            CardRuns.addZone(t.id, CardZone(key, RectF(q.left * d, q.top * d, q.right * d, q.bottom * d), i, null, b.ask))
+        }
+        c.restore()
     }
 
     fun drawWeather(c: Canvas, t: DeckTile, r: RectF, th: Theme, alpha: Int): Long {
@@ -274,7 +336,7 @@ class WidgetRenderer(private val d: Float, context: android.content.Context, pri
 
     private fun deg(v: Int?) = if (v == null) "–" else "$v°"
 
-    private fun wk(r: RectF) = min(r.width() / (131 * d), r.height() / (183 * d)).coerceIn(0.8f, 1.5f)
+    private fun wk(r: RectF) = (min(r.width() / (131 * d), r.height() / (183 * d)) * CardLook.s).coerceIn(0.8f, 1.5f)
 
     private fun now(c: Canvas, t: DeckTile, r: RectF, x: WeatherStore.Data, @Suppress("UNUSED_PARAMETER") p0: Float) {
         val n = x.now

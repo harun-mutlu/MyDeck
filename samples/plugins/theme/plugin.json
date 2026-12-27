@@ -3,6 +3,7 @@
   "name": "Light / dark mode",
   "description": "Switches Windows and apps between light and dark mode, and shows the current one.",
   "version": "1.0",
+  "format": 1,
   "author": "MyDeck",
   "actions": [
     {

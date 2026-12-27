@@ -2,7 +2,8 @@
   "id": "system-info",
   "name": "System info",
   "description": "Uptime, battery and free disk space as data tiles.",
-  "version": "1.0",
+  "version": "1.1",
+  "format": 1,
   "author": "MyDeck",
   "data": [
     {
@@ -25,7 +26,7 @@
       "description": "Free space on a drive.",
       "command": "powershell -NoProfile -ExecutionPolicy Bypass -File system-info.ps1 -Show disk -Drive \"{drive}\"",
       "seconds": 60,
-      "fields": [ { "id": "drive", "name": "Drive", "default": "C", "hint": "e.g. C or D" } ]
+      "fields": [ { "id": "drive", "name": "Drive", "type": "list", "default": "C", "optionsCommand": "powershell -NoProfile -Command \"(Get-PSDrive -PSProvider FileSystem).Name\"" } ]
     }
   ]
 }

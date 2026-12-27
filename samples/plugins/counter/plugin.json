@@ -2,7 +2,8 @@
   "id": "counter",
   "name": "Counter",
   "description": "Counts anything you like: cups of coffee, matches won, pages read.",
-  "version": "1.0",
+  "version": "1.1",
+  "format": 1,
   "author": "MyDeck",
   "data": [
     {
@@ -13,7 +14,7 @@
       "seconds": 2,
       "fields": [
         { "id": "counter", "name": "Counter name", "default": "coffee", "hint": "Use the same name on the button" },
-        { "id": "goal", "name": "Goal", "default": "8", "hint": "A number. 0 hides the bar" }
+        { "id": "goal", "name": "Goal", "type": "number", "default": "8", "min": 0, "hint": "0 hides the bar" }
       ]
     }
   ],
@@ -25,7 +26,7 @@
       "command": "powershell -NoProfile -ExecutionPolicy Bypass -File counter.ps1 -Do add -Counter \"{counter}\" -By \"{by}\"",
       "fields": [
         { "id": "counter", "name": "Counter name", "default": "coffee", "hint": "Use the same name on the data tile" },
-        { "id": "by", "name": "How much", "default": "1", "hint": "e.g. 1 or -1" }
+        { "id": "by", "name": "How much", "type": "number", "default": "1", "hint": "e.g. 1 or -1" }
       ]
     },
     {

@@ -111,7 +111,7 @@ static class LivePreview
             foreach (var k in c.L.Info ?? new())
             {
                 var vt = InfoText(c, k);
-                using var vf = new Font("Segoe UI Semibold", 15, GraphicsUnit.Pixel);
+                using var vf = CardLook.Font("Segoe UI Semibold", 15, GraphicsUnit.Pixel);
                 var cw = Math.Max(colW, c.G.MeasureString(vt, vf, PointF.Empty, StringFormat.GenericTypographic).Width + 16);
                 if (x + cw - 16 > r.Right - p) break;
                 var m = c.Sen?.Info(k);
@@ -139,7 +139,7 @@ static class LivePreview
     static void GraphFull(Ctx c, List<Ser> list, string title, string value, string unit)
     {
         var r = c.R; float w = r.Width, h = r.Height;
-        var k = Math.Clamp(h / 183f, 0.62f, 1.5f);
+        var k = Math.Clamp(h / 183f * CardLook.S, 0.62f, 1.5f);
         var p = 14 * k;
         var header = Math.Min(h * .25f, 40 * k);
         var valueSize = Math.Min(header * .80f, 32 * k);
@@ -170,7 +170,7 @@ static class LivePreview
     static void GraphTall(Ctx c, List<Ser> list, string title, string value, string unit)
     {
         var r = c.R; float w = r.Width, h = r.Height;
-        var k = Math.Clamp(Math.Min(w / 131f, h / 183f), 0.62f, 1.5f);
+        var k = Math.Clamp(Math.Min(w / 131f, h / 183f) * CardLook.S, 0.62f, 1.5f);
         var p = 14 * k;
         Label(c, title, r.Left + p, r.Top + p + 11 * k, Math.Max(9, 11 * k));
         Big(c, value, unit, r.Left + p, r.Top + p + 47 * k, 32 * k, c.Ink);
@@ -191,7 +191,7 @@ static class LivePreview
     static void GraphStrip(Ctx c, List<Ser> list, string title, string value, string unit)
     {
         var r = c.R;
-        var k = Math.Clamp(r.Height / 120f, 0.62f, 1.5f);
+        var k = Math.Clamp(r.Height / 120f * CardLook.S, 0.62f, 1.5f);
         var p = 14 * k;
         var header = 40 * k;
         var valueSize = 32 * k;
@@ -210,7 +210,7 @@ static class LivePreview
 
     static float Measure(Ctx c, string s, float size, bool semibold)
     {
-        using var font = new Font(semibold ? "Segoe UI Semibold" : "Segoe UI", size, GraphicsUnit.Pixel);
+        using var font = CardLook.Font(semibold ? "Segoe UI Semibold" : "Segoe UI", size, GraphicsUnit.Pixel);
         return c.G.MeasureString(s, font, PointF.Empty, StringFormat.GenericTypographic).Width;
     }
 
@@ -461,7 +461,7 @@ static class LivePreview
     }
 
     static float Label(Ctx c, string s, float x, float baseline, float size = 11) =>
-        Text(c, s.ToUpper(Tr), x, baseline, size, c.Sub, bold: true);
+        CardLook.Now?.NoTitle == true ? 0 : Text(c, s.ToUpper(Tr), x, baseline, size, c.Sub, bold: true);
 
     static float Big(Ctx c, string value, string unit, float x, float baseline, float size, Color color)
     {
@@ -473,7 +473,7 @@ static class LivePreview
     static float Text(Ctx c, string s, float x, float baseline, float size, Color color,
         bool right = false, bool bold = false, bool semibold = false, float maxW = 0)
     {
-        using var font = new Font(bold ? "Segoe UI" : semibold ? "Segoe UI Semibold" : "Segoe UI", size,
+        using var font = CardLook.Font(bold ? "Segoe UI" : semibold ? "Segoe UI Semibold" : "Segoe UI", size,
             bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
         var fmt = StringFormat.GenericTypographic;
         if (maxW > 0)
@@ -487,7 +487,7 @@ static class LivePreview
 
     static void TextC(Ctx c, string s, float cx, float baseline, float size, Color color, bool semibold)
     {
-        using var font = new Font(semibold ? "Segoe UI Semibold" : "Segoe UI", size, GraphicsUnit.Pixel);
+        using var font = CardLook.Font(semibold ? "Segoe UI Semibold" : "Segoe UI", size, GraphicsUnit.Pixel);
         var w = c.G.MeasureString(s, font, PointF.Empty, StringFormat.GenericTypographic).Width;
         Text(c, s, cx - w / 2, baseline, size, color, semibold: semibold);
     }
@@ -529,6 +529,17 @@ static class MediaPreview
     public static readonly Dictionary<string, List<Hit>> Hits = new();
     static List<Hit> _hits = new();
 
+    /// <summary>Yazısı büyütülmüş kartta düğmelerin dokunma yerlerini ekrandaki yerlerine taşır.</summary>
+    public static void Move(string id, Func<RectangleF, RectangleF> to)
+    {
+        if (!Hits.TryGetValue(id, out var list)) return;
+        Hits[id] = list.Select(h =>
+        {
+            var bar = to(new RectangleF(h.X0, h.Area.Y, h.X1 - h.X0, 1));
+            return h with { Area = to(h.Area), X0 = bar.Left, X1 = bar.Right };
+        }).ToList();
+    }
+
     static void AddHit(string cmd, float cx, float cy, float radius) =>
         _hits.Add(new Hit(cmd, new RectangleF(cx - radius, cy - radius, radius * 2, radius * 2)));
 
@@ -565,7 +576,7 @@ static class MediaPreview
 
         if (!has)
         {
-            using var f = new Font("Segoe UI", 12, GraphicsUnit.Pixel);
+            using var f = CardLook.Font("Segoe UI", 12, GraphicsUnit.Pixel);
             using var b = new SolidBrush(sub);
             var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
             g.DrawString(T("♪\nNothing is playing"), f, b, r, sf);
@@ -573,7 +584,8 @@ static class MediaPreview
         else
         {
             var art = ArtOf(key, st!);
-            var small = r.Width < 200; var shrt2 = r.Height < 130;
+            // Düzen kartın gerçek boyuna göre seçilir; büyütülmüş yazı düzeni değiştirmesin
+            var small = r.Width * CardLook.S < 200; var shrt2 = r.Height * CardLook.S < 130;
             var ctl = spec.Controls ?? true; var times = spec.Times ?? true;
 
             if (t.Id == "yenisayfa-4d2509")
@@ -628,7 +640,7 @@ static class MediaPreview
 
     static void MPlayer(Graphics g, RectangleF r, MediaState st, Image? art, Color ink, Color sub, Color tint, bool ctl, bool times)
     {
-        var k = Math.Clamp(r.Height / 183f, 0.7f, 1.5f);
+        var k = Math.Clamp(r.Height / 183f * CardLook.S, 0.7f, 1.5f);
         var p = 12 * k;
         var barY = r.Bottom - (times ? 26 : 12) * k;
         var size = Math.Min(29 * k, r.Height * 0.18f);
@@ -647,7 +659,7 @@ static class MediaPreview
 
     static void MSquare(Graphics g, RectangleF r, MediaState st, Image? art, Color ink, Color sub, Color tint, bool ctl, bool times)
     {
-        var k = Math.Clamp(Math.Min(r.Height / 183f, r.Width / 276f), 0.7f, 1.5f);
+        var k = Math.Clamp(Math.Min(r.Height / 183f, r.Width / 276f) * CardLook.S, 0.7f, 1.5f);
         var p = 12 * k;
         var barY = r.Bottom - (times ? 26 : 12) * k;
         var size = Math.Min(29 * k, r.Height * 0.16f);
@@ -668,7 +680,7 @@ static class MediaPreview
 
     static void MTall(Graphics g, RectangleF r, Theme th, MediaState st, Image? art, Color ink, Color sub, Color tint, bool ctl)
     {
-        var k = Math.Clamp(Math.Min(r.Width / 150f, r.Height / 183f), 0.7f, 1.3f);
+        var k = Math.Clamp(Math.Min(r.Width / 150f, r.Height / 183f) * CardLook.S, 0.7f, 1.3f);
         var p = 12 * k;
         var size = Math.Min(29 * k, r.Width * 0.13f);
         var cy = r.Bottom - p - size - 4 * k;
@@ -685,7 +697,7 @@ static class MediaPreview
 
     static void MStrip(Graphics g, RectangleF r, MediaState st, Image? art, Color ink, Color sub, Color tint, bool ctl)
     {
-        var k = Math.Clamp(r.Height / 110f, 0.7f, 1.2f);
+        var k = Math.Clamp(r.Height / 110f * CardLook.S, 0.7f, 1.2f);
         var p = 10 * k;
         var a = r.Height - 2 * p;
         var ar = new RectangleF(r.Left + p, r.Top + p, a, a);
@@ -721,12 +733,13 @@ static class MediaPreview
 
     static void MCover(Graphics g, RectangleF r, Theme th, MediaState st, Image? art, Color ink, Color tint)
     {
-        var k = Math.Clamp(r.Height / 120f, 0.7f, 1.2f);
+        var k = Math.Clamp(r.Height / 120f * CardLook.S, 0.7f, 1.2f);
         if (CardPaint.Lum(ink) <= 0.5f) ink = Color.White;
         var side = Math.Max(r.Width, r.Height);
         if (art is not null) g.DrawImage(art, r.Left + (r.Width - side) / 2, r.Top + (r.Height - side) / 2, side, side);
         using (var lg = new LinearGradientBrush(new PointF(0, r.Top + r.Height * 0.35f), new PointF(0, r.Bottom + 1), Color.FromArgb(0, 7, 9, 14), Color.FromArgb(220, 7, 9, 14)))
-            g.FillRectangle(lg, r);
+            // Geçiş üst sınırının dışında başa sarar; yalnız altı boyanır
+            g.FillRectangle(lg, RectangleF.FromLTRB(r.Left, r.Top + r.Height * 0.35f + 1, r.Right, r.Bottom));
         var cx = r.Left + r.Width / 2; var cy = r.Top + r.Height / 2 - 8 * k;
         using (var c = new SolidBrush(Color.FromArgb(115, 7, 9, 14))) g.FillEllipse(c, cx - 24 * k, cy - 24 * k, 48 * k, 48 * k);
         PlayIcon(g, cx, cy, 22 * k, ink, st.Playing);
@@ -747,7 +760,7 @@ static class MediaPreview
 
     static void TextCenter(Graphics g, string s, float cx, float baseline, float size, Color color, bool semibold, float maxW)
     {
-        using var font = new Font(semibold ? "Segoe UI Semibold" : "Segoe UI", size, GraphicsUnit.Pixel);
+        using var font = CardLook.Font(semibold ? "Segoe UI Semibold" : "Segoe UI", size, GraphicsUnit.Pixel);
         var fmt = StringFormat.GenericTypographic;
         while (s.Length > 1 && g.MeasureString(s, font, PointF.Empty, fmt).Width > maxW) s = s[..^2] + "…";
         var w = g.MeasureString(s, font, PointF.Empty, fmt).Width;
@@ -798,7 +811,7 @@ static class MediaPreview
     {
         string T(double v) { var t = (int)Math.Max(0, v); return $"{t / 60}:{t % 60:00}"; }
         Text(g, T(s.PosNow), x, baseline, size, sub, false, 80 * size / 11);
-        using var f = new Font("Segoe UI", size, GraphicsUnit.Pixel);
+        using var f = CardLook.Font("Segoe UI", size, GraphicsUnit.Pixel);
         var rem = "-" + T(s.Dur - s.PosNow);
         var tw = g.MeasureString(rem, f, PointF.Empty, StringFormat.GenericTypographic).Width;
         Text(g, rem, x + w - tw, baseline, size, sub, false, 80 * size / 11);
@@ -836,7 +849,7 @@ static class MediaPreview
 
     static void Text(Graphics g, string s, float x, float baseline, float size, Color color, bool semibold, float maxW, bool bold = false)
     {
-        using var font = new Font(bold ? "Segoe UI" : semibold ? "Segoe UI Semibold" : "Segoe UI", size, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
+        using var font = CardLook.Font(bold ? "Segoe UI" : semibold ? "Segoe UI Semibold" : "Segoe UI", size, bold ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel);
         var fmt = StringFormat.GenericTypographic;
         if (maxW > 0)
             while (s.Length > 1 && g.MeasureString(s, font, PointF.Empty, fmt).Width > maxW) s = s[..^2] + "…";

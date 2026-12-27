@@ -1,5 +1,5 @@
 ﻿param(
-    [ValidateSet('next', 'set', 'current', 'list')][string]$Mode = 'current',
+    [ValidateSet('next', 'set', 'current', 'list', 'names')][string]$Mode = 'current',
     [string]$Flow = 'out',
     [string]$Name = ''
 )
@@ -113,6 +113,7 @@ $label = if ($isInput) { 'Microphone' } else { 'Speaker' }
 
 switch ($Mode) {
     'list' { $devices | ForEach-Object { "{0}{1}" -f ($(if ($_.IsDefault) { '* ' } else { '  ' })), $_.Name } }
+    'names' { $devices | ForEach-Object Name }
     'current' {
         $cur = $devices | Where-Object IsDefault | Select-Object -First 1
         if ($cur) { @{ value = $cur.Name; sub = $label } | ConvertTo-Json -Compress }
@@ -127,7 +128,8 @@ switch ($Mode) {
     }
     'set' {
         if (-not $Name.Trim()) { throw 'Type part of the device name.' }
-        $target = $devices | Where-Object { $_.Name -like "*$($Name.Trim())*" } | Select-Object -First 1
+        $target = $devices | Where-Object Name -eq $Name.Trim() | Select-Object -First 1
+        if (-not $target) { $target = $devices | Where-Object { $_.Name -like "*$($Name.Trim())*" } | Select-Object -First 1 }
         if (-not $target) { throw "No active device matches '$Name'." }
         [MyDeckAudio.Devices]::SetDefault($target.Id)
         $target.Name

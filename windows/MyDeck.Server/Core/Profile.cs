@@ -66,6 +66,8 @@ public sealed class Profile
                 if (t.Kind == "timer") { t.Timer ??= new TimerSpec(); t.Timer.Seconds = Math.Clamp(t.Timer.Seconds, 5, 24 * 3600); }
                 if (t.Kind == "weather") t.Weather ??= new WeatherSpec();
                 if (t.UsesPluginData) t.Plugin ??= new PluginSpec();
+                t.Plugin?.Clean();
+                t.Look = TileLook.Clean(t.Look);
                 if (t.IsLive)
                 {
                     t.Live ??= new LiveSpec();
@@ -138,6 +140,8 @@ public sealed class Theme
 
     public static readonly string[] Styles = { "flat", "outline", "gloss", "shadow", "frost" };
 
+    public Theme Copy() => (Theme)MemberwiseClone();
+
     public void Normalize()
     {
         if (Style is not null && !Styles.Contains(Style)) Style = null;
@@ -184,6 +188,9 @@ public sealed class Tile
     public string? Color { get; set; }
     public string? IconColor { get; set; }
     public string? Background { get; set; }
+
+    // Kartın temadan ayrılan görünümü; boşsa her şey temadan gelir.
+    public TileLook? Look { get; set; }
     public TileAction? Action { get; set; }
 
     public TileAction? Hold { get; set; }
@@ -257,6 +264,54 @@ public sealed class PluginSpec
     public string? Plugin { get; set; }
     public string? Item { get; set; }
     public Dictionary<string, string>? Args { get; set; }
+
+    // Zengin kartın çizimi: rings, list, number, whole. Boşsa düzenin kendi görünümü.
+    public string? View { get; set; }
+
+    // Zengin kartta kullanıcının değiştirdikleri; boşsa eklenti ne verdiyse o.
+    public List<RichRow>? Rows { get; set; }
+    public Dictionary<string, RichLimit>? Limits { get; set; }
+    public RichGraph? Graph { get; set; }
+
+    // Kartın içindeki düğmeler ve dokunulan satırlar
+    public List<CardButton>? Buttons { get; set; }
+    public bool? RowTap { get; set; }
+    // Boşsa satır düğmesi önce sorar
+    public bool? RowAsk { get; set; }
+
+    // Bilgi gelmez olunca son bilgi kaç dakika dursun: 0 hiç, -1 hep. Boşsa 10.
+    public int? Keep { get; set; }
+    public const int KeepNormally = 10;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasRich => Rows is not null || Limits is not null || Graph is not null;
+
+    public void Clean()
+    {
+        Rows?.RemoveAll(r => r is null || string.IsNullOrWhiteSpace(r.Key));
+        if (Rows?.Count == 0) Rows = null;
+        foreach (var bad in Limits?.Where(l => l.Value is not { } v || !double.IsFinite(v.Warn) || !double.IsFinite(v.Bad)).Select(l => l.Key).ToList() ?? new()) Limits!.Remove(bad);
+        if (Limits?.Count == 0) Limits = null;
+        Buttons?.RemoveAll(b => b?.Action is null || string.IsNullOrWhiteSpace(b.Action.Type));
+        if (Buttons?.Count > CardButtons.Most) Buttons.RemoveRange(CardButtons.Most, Buttons.Count - CardButtons.Most);
+        foreach (var b in Buttons ?? new())
+        {
+            if (string.IsNullOrWhiteSpace(b.Label)) b.Label = null;
+            if (string.IsNullOrWhiteSpace(b.Icon)) b.Icon = null;
+            if (b.Ask != true) b.Ask = null;
+        }
+        if (Buttons?.Count == 0) Buttons = null;
+        if (RowTap != true) RowTap = RowAsk = null;
+        if (RowAsk != false) RowAsk = null;
+        if (Keep is not (0 or 60 or -1)) Keep = null;
+        if (Graph is { } g)
+        {
+            if (g.Style is not ("line" or "bars")) g.Style = null;
+            if (g.Minutes is not (5 or 10 or 30)) g.Minutes = null;
+            if (g.Mean != true) g.Mean = null;
+            if (g is { Style: null, Minutes: null, Mean: null, Peak: null }) Graph = null;
+        }
+    }
 }
 
 public sealed class TileGif

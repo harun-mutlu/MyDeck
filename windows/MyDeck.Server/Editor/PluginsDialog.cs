@@ -7,10 +7,14 @@ sealed class PluginsDialog : DarkForm
 {
     readonly DeckServer _server;
     readonly ScrollPanel _list;
+    readonly Func<string>? _addDiscordTiles;
+    readonly Func<Tile, string>? _addTile;
 
-    public PluginsDialog(DeckServer server)
+    public PluginsDialog(DeckServer server, Func<string>? addDiscordTiles = null, Func<Tile, string>? addTile = null)
     {
         _server = server;
+        _addDiscordTiles = addDiscordTiles;
+        _addTile = addTile;
         Text = T("Plugins");
         BackColor = Ui.Panel; ForeColor = Ui.Ink; Font = Ui.Body;
         FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = MinimizeBox = false;
@@ -31,11 +35,14 @@ sealed class PluginsDialog : DarkForm
         folder.Click += (_, _) => Process.Start(new ProcessStartInfo("explorer.exe", $"\"{server.Plugins.Folder}\""));
         var refresh = ModernButton.Icon(Fx.I.Refresh, T("Reload"));
         refresh.Click += (_, _) => Fill();
-        head.Controls.AddRange(new Control[] { install, folder, refresh });
+        var make = new ModernButton { Text = T("New plugin"), Glyph = Fx.I.Edit, AutoSize = true, Height = 34 };
+        make.Click += (_, _) => Make();
+        head.Controls.AddRange(new Control[] { install, make, folder, refresh });
         head.Resize += (_, _) =>
         {
             install.Location = new Point(head.Width - 22 - install.Width, 18);
-            folder.Location = new Point(install.Left - 8 - folder.Width, 18);
+            make.Location = new Point(install.Left - 8 - make.Width, 18);
+            folder.Location = new Point(make.Left - 6 - folder.Width, 18);
             refresh.Location = new Point(folder.Left - 4 - refresh.Width, 18);
         };
 
@@ -62,6 +69,20 @@ sealed class PluginsDialog : DarkForm
             if (e.Data?.GetData(DataFormats.FileDrop) is string[] files)
                 foreach (var f in files) InstallFrom(f);
         };
+        Fill();
+    }
+
+    void Make()
+    {
+        using var dlg = new NewPluginDialog(_server);
+        if (dlg.ShowDialog(this) != DialogResult.OK || dlg.Made is not { } id) return;
+        Fill();
+        Try(id);
+    }
+
+    void Try(string id)
+    {
+        using (var dlg = new PluginTestDialog(_server, id, _addTile)) dlg.ShowDialog(this);
         Fill();
     }
 
@@ -112,16 +133,15 @@ sealed class PluginsDialog : DarkForm
         c.Controls.Clear();
         _server.Plugins.Reload();
         const int W = 556;
-        if (_server.Plugins.All.Count == 0)
-            c.Controls.Add(new Label { Text = T("No plugins installed yet."), ForeColor = Ui.Muted, AutoSize = true, Margin = new Padding(2, 12, 0, 0) });
         foreach (var pl in _server.Plugins.All)
         {
+            if (pl.BuiltIn) { c.Controls.Add(DiscordCard(pl, W)); continue; }
             var card = new CardStack { MinimumSize = new Size(W, 0), MaximumSize = new Size(W, 0), Padding = new Padding(14, 10, 14, 12) };
             var top = new Panel { Width = W - 28, Height = 30, BackColor = Ui.Card, Margin = Padding.Empty };
             var name = new Label
             {
                 Text = pl.Name + (pl.Version is { Length: > 0 } v ? "   " + v : ""), Font = Ui.Strong, ForeColor = Ui.Ink,
-                AutoSize = false, Location = new Point(0, 4), Size = new Size(W - 28 - 130, 22), AutoEllipsis = true,
+                AutoSize = false, Location = new Point(0, 4), Size = new Size(W - 28 - 170, 22), AutoEllipsis = true, UseMnemonic = false,
             };
             var toggle = new ModernToggle { Checked = pl.Enabled, Width = 44, Location = new Point(W - 28 - 84, 2) };
             var id = pl.Id;
@@ -138,7 +158,11 @@ sealed class PluginsDialog : DarkForm
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { MessageBox.Show(this, ex.Message, "MyDeck"); }
                 Fill();
             };
-            top.Controls.AddRange(new Control[] { name, toggle, remove });
+            var test = ModernButton.Icon(Fx.I.Play, T("Try it"));
+            test.AccessibleName = T("Try: {0}", pl.Name);
+            test.Location = new Point(W - 28 - 124, 0);
+            test.Click += (_, _) => Try(id);
+            top.Controls.AddRange(new Control[] { name, test, toggle, remove });
             card.Controls.Add(top);
             if (pl.Description is { Length: > 0 } d)
                 card.Controls.Add(new Label { Text = d, ForeColor = Ui.Ink2, MaximumSize = new Size(W - 28, 0), AutoSize = true, Margin = new Padding(0, 4, 0, 0) });
@@ -149,6 +173,34 @@ sealed class PluginsDialog : DarkForm
             card.Controls.Add(new Label { Text = string.Join("   ·   ", parts), ForeColor = Ui.Muted, Font = Ui.Small, MaximumSize = new Size(W - 28, 0), AutoSize = true, Margin = new Padding(0, 6, 0, 0) });
             c.Controls.Add(card);
         }
+        if (_server.Plugins.All.All(p => p.BuiltIn))
+            c.Controls.Add(new Label { Text = T("No plugins installed yet."), ForeColor = Ui.Muted, AutoSize = true, Margin = new Padding(2, 12, 0, 0) });
         c.ResumeLayout();
+    }
+
+    // Yerleşik eklenti kaldırılamaz; yerine bağlanma penceresini açan düğme durur.
+    Control DiscordCard(PluginInfo pl, int W)
+    {
+        var d = _server.Discord;
+        var idle = d.State is DiscordState.Off or DiscordState.NeedsPermission;
+        var card = new CardStack { MinimumSize = new Size(W, 0), MaximumSize = new Size(W, 0), Padding = new Padding(14, 10, 14, 12) };
+        var top = new Panel { Width = W - 28, Height = 34, BackColor = Ui.Card, Margin = Padding.Empty };
+        var open = Ui.Button(idle ? T("Connect") : T("Settings"), primary: idle, width: 110);
+        open.Location = new Point(W - 28 - 110, 0);
+        open.Click += (_, _) =>
+        {
+            using (var dlg = new DiscordDialog(d, _addDiscordTiles)) dlg.ShowDialog(this);
+            Fill();
+        };
+        top.Controls.Add(new Label { Text = pl.Name, Font = Ui.Strong, ForeColor = Ui.Ink, AutoSize = false, Location = new Point(0, 6), Size = new Size(W - 28 - 130, 22) });
+        top.Controls.Add(open);
+        card.Controls.Add(top);
+        card.Controls.Add(new Label { Text = pl.Description, ForeColor = Ui.Ink2, MaximumSize = new Size(W - 28, 0), AutoSize = true, Margin = new Padding(0, 4, 0, 0) });
+        card.Controls.Add(new Label
+        {
+            Text = d.State == DiscordState.Connected && d.User is { Length: > 0 } u ? T("Connected: {0}", u) : d.StateText,
+            ForeColor = d.State == DiscordState.Connected ? Ui.Good : Ui.Muted, Font = Ui.Small, AutoSize = true, Margin = new Padding(0, 6, 0, 0),
+        });
+        return card;
     }
 }

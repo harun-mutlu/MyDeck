@@ -20,7 +20,7 @@ class Layout(
     val swipePages: List<DeckPage> get() = pages.filter { !it.folder }
 
     companion object {
-        fun parse(o: JSONObject): Layout {
+        fun parse(o: JSONObject, density: Float): Layout {
             val t = o.getJSONObject("theme")
             val theme = Theme(
                 bg = color(t, "bg", "#07090E"),
@@ -89,8 +89,12 @@ class Layout(
                             wx = if (tj.isNull("wx")) null else tj.optJSONObject("wx")?.let { WxSpec(it.optString("view", "now")) },
                             pulse = tj.optBoolean("pulse", false),
                             pv = if (tj.isNull("pv")) null else tj.optJSONObject("pv")?.optString("name", I18n.t("Plugin")),
+                            pvView = if (tj.isNull("pv")) null else tj.optJSONObject("pv")?.let { str(it, "view") },
+                            buttons = if (tj.isNull("pv")) emptyList() else buttons(tj.optJSONObject("pv")),
+                            rows = if (tj.isNull("pv")) null else tj.optJSONObject("pv")?.takeIf { !it.isNull("rt") }?.optJSONObject("rt")?.let { RowTouch(bitmap(it, "i"), it.optBoolean("ask", true)) },
                             hold = tj.optBoolean("hold", false),
                             dbl = tj.optBoolean("dbl", false),
+                            look = if (tj.isNull("lk")) null else tj.optJSONObject("lk")?.let { look(it, theme, tj.optString("kind", "button"), density) },
                         )
                     )
                 }
@@ -111,6 +115,16 @@ class Layout(
             return Layout(o.optInt("rev", 0), o.optString("start", pages.firstOrNull()?.id ?: ""), theme, pages,
                 idleSec = tab?.optInt("idle", 600) ?: 600, sleepWhenPcOff = tab?.optBoolean("pcoff", true) ?: true)
         }
+
+        private fun look(o: JSONObject, th: Theme, kind: String, density: Float) = CardLook(
+            page = th, tile = optColor(o, "tile") ?: th.tile, text = optColor(o, "text") ?: th.text, sub = optColor(o, "sub") ?: th.sub,
+            style = str(o, "style")?.takeIf { it in CardPainter.STYLES }, radius = o.optDouble("radius", th.radius.toDouble()).toFloat(),
+            back = str(o, "back"), c1 = optColor(o, "c1") ?: th.tile, c2 = optColor(o, "c2") ?: th.tile, angle = o.optInt("ang", 135),
+            image = bitmap(o, "img"), opacity = if (o.isNull("fill")) null else o.optDouble("fill", 1.0).toFloat(),
+            lineColor = optColor(o, "lc"), line = if (o.isNull("ln")) null else o.optInt("ln").coerceIn(0, 6),
+            textScale = if (o.isNull("ts")) 1f else o.optDouble("ts", 1.0).toFloat().coerceIn(0.9f, 1.5f), weight = str(o, "tw"),
+            align = str(o, "al"), hide = o.optBoolean("hide", false), place = str(o, "ip"), kind = kind, density = density,
+        )
 
         private fun wall(o: JSONObject): Wall? {
             if (o.isNull("wall")) return null
@@ -141,6 +155,13 @@ class Layout(
                 seconds = o.optInt("sec", 60).coerceIn(30, 300), detail = str(o, "detail"),
                 series = series, info = info,
             )
+        }
+
+        private fun buttons(pv: JSONObject?): List<CardButton> {
+            val a = pv?.optJSONArray("bt") ?: return emptyList()
+            return (0 until a.length()).mapNotNull { a.optJSONObject(it) }.map {
+                CardButton(str(it, "l") ?: "", bitmap(it, "i"), it.optBoolean("g", false), it.optBoolean("ask", false), str(it, "nav"), str(it, "to"))
+            }
         }
 
         private fun bitmap(o: JSONObject, key: String): Bitmap? {
@@ -207,11 +228,19 @@ class DeckTile(
     val pulse: Boolean = false,
 
     val pv: String? = null,
+    val pvView: String? = null,
+    val buttons: List<CardButton> = emptyList(),
+    val rows: RowTouch? = null,
 
     val hold: Boolean = false,
 
     val dbl: Boolean = false,
+
+    val look: CardLook? = null,
 ) {
+    /** Kartın yazısı görünmesin mi: başlık kapatılmış ya da yalnız simge seçilmiş. */
+    val bare: Boolean get() = look != null && (look.hide || (look.place == "only" && (icon != null || gif?.fill == "icon")))
+
     val widget: Boolean get() = clock != null || timer != null || wx != null || pv != null
 }
 

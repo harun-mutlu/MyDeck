@@ -114,7 +114,7 @@ public static class Backup
 
     public static IEnumerable<TileAction> AllActions(Tile t)
     {
-        foreach (var root in new[] { t.Action, t.Hold, t.Double, t.On?.Action })
+        foreach (var root in new[] { t.Action, t.Hold, t.Double, t.On?.Action }.Concat((t.Plugin?.Buttons ?? new()).Select(b => b.Action)))
             if (root is not null)
                 foreach (var a in Walk(root)) yield return a;
     }
@@ -206,6 +206,9 @@ public static class Backup
                 if (t.Icon is { } i && !i.StartsWith("glyph:") && !IsProgram(i)) t.Icon = f(i);
                 if (t.On?.Icon is { } oi && !oi.StartsWith("glyph:") && !IsProgram(oi)) t.On.Icon = f(oi);
                 if (t.Gif is not null) t.Gif.Path = f(t.Gif.Path);
+                if (t.Look?.Back is { Image: not null } b) b.Image = f(b.Image);
+                foreach (var x in t.Plugin?.Buttons ?? new())
+                    if (x.Icon is { } bi && !bi.StartsWith("glyph:") && !IsProgram(bi)) x.Icon = f(bi);
             }
         }
     }

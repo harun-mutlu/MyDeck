@@ -39,6 +39,9 @@ class DeckView(context: Context) : View(context) {
         fun onSlideMute(tile: DeckTile) {}
 
         fun onMedia(tile: DeckTile, cmd: String, value: Float) {}
+
+        /** Kartın içindeki düğme ya da satır; satırda button -1 gelir. */
+        fun onCard(tile: DeckTile, button: Int, row: String?) {}
     }
 
     var listener: Listener? = null
@@ -65,6 +68,7 @@ class DeckView(context: Context) : View(context) {
     private var mediaDown: DeckTile? = null
     private val widgets = WidgetRenderer(density, context, cards)
     private var timerDown: DeckTile? = null
+    private var zoneDown: Pair<DeckTile, CardZone>? = null
     private val pulseRect = RectF()
 
     var wallBitmap: Bitmap? = null
@@ -75,7 +79,7 @@ class DeckView(context: Context) : View(context) {
         wallBitmap = b
         frostName = if (frost != null) name else null
         cards.setFrost(frost)
-        if (layout?.theme?.style == "frost") recycleLayers()
+        if (layout?.let { l -> l.theme.style == "frost" || l.pages.any { p -> p.tiles.any { it.look?.theme?.style == "frost" } } } == true) recycleLayers()
         invalidate()
     }
 
@@ -162,6 +166,7 @@ class DeckView(context: Context) : View(context) {
         broken.clear()
         removeCallbacks(holdRunnable); removeCallbacks(singleRunnable); holdTile = null; tapTile = null
         layout = l
+        widgets.rich.clear()
         recycleLayers()
         folderStack.clear()
         pageId = if (keep != null && l.page(keep)?.folder == false) keep else l.start
@@ -176,10 +181,12 @@ class DeckView(context: Context) : View(context) {
 
     private fun wallFor(page: DeckPage?): Wall? = page?.wall ?: layout?.theme?.wall
 
-    private fun cardAlpha(page: DeckPage, th: Theme): Int {
+    private fun cardAlpha(page: DeckPage, th: Theme, look: CardLook? = null): Int {
         val w = wallFor(page)
         val base = if (w != null) ((1f - th.glass) * 255).toInt().coerceIn(40, 255) else 255
-        return cards.begin(th, w != null, w != null && w.name == frostName, width, height, base)
+        val alpha = cards.begin(th, w != null, w != null && w.name == frostName, width, height, base)
+        if (look == null) return alpha
+        return look.opacity?.let { (it * 255).toInt().coerceIn(0, 255) } ?: if (look.back != null) 255 else alpha
     }
 
     private var reportedPage: String? = null
@@ -297,7 +304,7 @@ class DeckView(context: Context) : View(context) {
             val t = page.tiles.firstOrNull { it.id == tileId } ?: continue
             if (t.gif != null) continue
             // Gölge kartın dışına taşar, tek kart silinip çizilemez.
-            if (l.theme.style == "shadow") { layers.remove(page.id)?.recycle(); continue }
+            if (page.tiles.any { styleOf(it, l.theme) == "shadow" }) { layers.remove(page.id)?.recycle(); continue }
             val c = Canvas(layer)
             tileRect(t, page, l.theme, rect)
             c.drawRect(rect.left - 2, rect.top - 2, rect.right + 2, rect.bottom + 2, clearPaint)
@@ -338,6 +345,15 @@ class DeckView(context: Context) : View(context) {
         return null
     }
 
+    /** Dokunulan yerin, yazısı büyütülmüş kartın iç ölçüsündeki karşılığı. */
+    private fun inside(t: DeckTile, page: DeckPage, th: Theme, x: Float, y: Float): android.graphics.PointF {
+        val s = t.look?.scale ?: 1f
+        if (s == 1f) return android.graphics.PointF(x, y)
+        val r = RectF()
+        tileRect(t, page, th, r)
+        return android.graphics.PointF(r.left + (x - r.left) / s, r.top + (y - r.top) / s)
+    }
+
     private fun recycleLayers() {
         for (b in layers.values) b.recycle()
         layers.clear()
@@ -359,8 +375,9 @@ class DeckView(context: Context) : View(context) {
         val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val c = Canvas(bmp)
 
-        if (l.theme.style == "shadow")
-            cards.shadows(c, page.tiles.map { t -> RectF().also { tileRect(t, page, l.theme, it) } }, l.theme)
+        val cast = page.tiles.filter { styleOf(it, l.theme) == "shadow" }
+        if (cast.isNotEmpty())
+            cards.shadows(c, cast.map { t -> RectF().also { tileRect(t, page, l.theme, it) } to (t.look?.radius ?: l.theme.radius) }, l.theme)
         for (t in page.tiles) if (t.gif == null) drawTile(c, t, page, l.theme)
         drawPageDots(c, page, l)
         layers[page.id] = bmp
@@ -376,11 +393,29 @@ class DeckView(context: Context) : View(context) {
         )
     }
 
-    private fun drawTile(c: Canvas, t: DeckTile, page: DeckPage, th: Theme, gifFrame: Bitmap? = null) {
-        tileRect(t, page, th, rect)
+    private fun styleOf(t: DeckTile, th: Theme): String? = if (t.look != null) t.look.theme.style else th.style
+
+    private fun labelSize(t: DeckTile, r: RectF): Float =
+        (min(r.height() * 0.13f, r.width() * 0.12f)).coerceIn(10f * density, 17f * density) * (t.look?.textScale ?: 1f)
+
+    // Başlığı gizli kartta yukarı kaymayanlar: resim ve sağ üstünde yaşı yazan eskimiş bilgi
+    private fun picture(t: DeckTile) = t.pv != null && PluginStore.get(t.id).let { if (it?.mood != null) it.mood.kind == "old" else it?.rich?.layout == "image" }
+
+    private fun drawTile(c: Canvas, t: DeckTile, page: DeckPage, theme: Theme, gifFrame: Bitmap? = null) {
+        tileRect(t, page, theme, rect)
+        val look = t.look
+        if (look == null) { drawCard(c, t, page, theme, gifFrame); return }
+        val saved = c.save()
+        look.enter(c, rect)
+        try { drawCard(c, t, page, look.theme, gifFrame) }
+        finally { look.leave(); c.restoreToCount(saved) }
+    }
+
+    private fun drawCard(c: Canvas, t: DeckTile, page: DeckPage, th: Theme, gifFrame: Bitmap?) {
         val isOn = t.kind == "toggle" && toggles[t.id] == true
-        val alpha = cardAlpha(page, th)
+        val alpha = cardAlpha(page, th, t.look)
         val styled = CardPainter.styled(th)
+        labelPaint.typeface = CardLook.medium; subPaint.typeface = CardLook.regular
         labelPaint.clearShadowLayer(); subPaint.clearShadowLayer()
         if (t.media != null) return
         if (t.widget) return
@@ -394,8 +429,8 @@ class DeckView(context: Context) : View(context) {
         }
         val variant = if (isOn) t.on else null
         val accent = variant?.color ?: t.color ?: if (isOn) th.press else null
-        val label = variant?.label ?: t.label
-        val subText = variant?.sub ?: t.sub
+        val label = if (t.bare) null else variant?.label ?: t.label
+        val subText = if (t.bare) null else variant?.sub ?: t.sub
         fill.color = t.bg ?: if (accent != null) mix(th.tile, accent, 0.14f) else th.tile
         if (styled) cards.fill(c, rect, th, fill.color, alpha, own = t.bg != null)
         else {
@@ -429,7 +464,7 @@ class DeckView(context: Context) : View(context) {
         val w = rect.width()
         val h = rect.height()
         val icon = if (t.gif?.fill == "icon" && gifFrame != null && !gifFrame.isRecycled) gifFrame else (variant?.icon ?: t.icon)
-        val labelSize = (min(h * 0.13f, w * 0.12f)).coerceIn(10f * density, 17f * density)
+        val labelSize = labelSize(t, rect)
         labelPaint.textSize = labelSize
         labelPaint.color = th.text
         subPaint.textSize = labelSize * 0.8f
@@ -441,6 +476,11 @@ class DeckView(context: Context) : View(context) {
                 if (g.vertical) drawText(c, label, labelPaint, rect.centerX(), g.labelBaseline, w - 12 * density, center = true)
                 else drawText(c, label, labelPaint, g.track.left, g.labelBaseline, w * 0.6f, center = false)
             }
+            return
+        }
+
+        if ((t.look?.place ?: t.look?.align) != null && label != null) {
+            placed(c, t, icon, label, if (h > 90 * density) subText else null, labelSize)
             return
         }
 
@@ -474,12 +514,52 @@ class DeckView(context: Context) : View(context) {
         if (subH > 0) drawText(c, subText!!, subPaint, rect.centerX(), y + labelH + subPaint.textSize, maxW, center = true)
     }
 
+    // Simgenin yeri ya da yazının hizası seçilmiş düğme. Bilgisayardaki karşılığı DeckCanvas.cs içinde aynı adla.
+    private fun placed(c: Canvas, t: DeckTile, icon: Bitmap?, label: String, sub: String?, labelSize: Float) {
+        val h = rect.height()
+        val row = t.w >= 2 && t.h == 1
+        val place = if (icon == null) "top" else t.look?.place ?: if (row) "left" else "top"
+        val align = t.look?.align
+        fun write(s: String, p: TextPaint, x: Float, y: Float, w: Float, side: String) = when (side) {
+            "left" -> drawText(c, s, p, x, y, w, center = false)
+            "right" -> { p.textAlign = Paint.Align.LEFT; drawText(c, s, p, x + w - min(w, p.measureText(s)), y, w, center = false) }
+            else -> drawText(c, s, p, x + w / 2, y, w, center = true)
+        }
+        if (icon != null && (place == "left" || place == "right")) {
+            val pad = if (row) h * 0.22f else 12 * density
+            val gap = if (row) h * 0.18f else 8 * density
+            val ix = if (place == "left") rect.left + pad else rect.right - pad - icon.width
+            val x = if (place == "left") ix + icon.width + gap else rect.left + pad
+            val w = (if (place == "left") rect.right - min(pad, 12 * density) else ix - gap) - x
+            val lineH = labelSize * 1.25f
+            val y = rect.centerY() - lineH * (if (sub == null) 1 else 2) / 2f + labelSize
+            c.drawBitmap(icon, ix, rect.centerY() - icon.height / 2f, bmpPaint)
+            write(label, labelPaint, x, y, w, align ?: "left")
+            if (sub != null) write(sub, subPaint, x, y + lineH, w, align ?: "left")
+            return
+        }
+        val labelH = labelSize * 1.3f
+        val subH = if (sub == null) 0f else labelSize * 1.1f
+        val space = if (icon == null) 0f else h * 0.08f
+        val iconH = icon?.height?.toFloat() ?: 0f
+        val side = (if (align == "left" || align == "right") 12 else 6) * density
+        val top = rect.centerY() - (iconH + space + labelH + subH) / 2f
+        val textY = if (place == "bottom") top else top + iconH + space
+        if (icon != null) {
+            val ix = when (align) { "left" -> rect.left + side; "right" -> rect.right - side - icon.width; else -> rect.centerX() - icon.width / 2f }
+            c.drawBitmap(icon, ix, if (place == "bottom") top + labelH + subH + space else top, bmpPaint)
+        }
+        val w = rect.width() - 2 * side
+        write(label, labelPaint, rect.left + side, textY + labelSize, w, align ?: "center")
+        if (sub != null) write(sub, subPaint, rect.left + side, textY + labelH + subPaint.textSize, w, align ?: "center")
+    }
+
     private class SliderGeom(val vertical: Boolean, val track: RectF, val labelBaseline: Float, val valueBaseline: Float, val valueX: Float)
 
     private fun sliderGeom(t: DeckTile, r: RectF, labelSize: Float): SliderGeom {
         val w = r.width(); val h = r.height()
         val pad = (min(w, h) * 0.12f).coerceIn(8 * density, 18 * density)
-        val hasLabel = t.label != null
+        val hasLabel = t.label != null && !t.bare
         return if (h > w * 1.1f) {
             val tw = min(w * 0.42f, 64 * density)
             val top = r.top + pad + max(labelSize * 1.7f, 46 * density)
@@ -494,12 +574,25 @@ class DeckView(context: Context) : View(context) {
         }
     }
 
-    private fun drawSliders(c: Canvas, page: DeckPage, th: Theme, dx: Float) {
+    private fun drawSliders(c: Canvas, page: DeckPage, theme: Theme, dx: Float) {
         for (t in page.tiles) {
             if (t.kind != "slider") continue
-            tileRect(t, page, th, rect)
+            tileRect(t, page, theme, rect)
             rect.offset(dx, 0f)
-            val labelSize = (min(rect.height() * 0.13f, rect.width() * 0.12f)).coerceIn(10f * density, 17f * density)
+            val th = t.look?.theme ?: theme
+            // Yazı tipi ve renkler kartın kendi ayarından gelsin; kaydırıcının içi büyütülmez
+            val saved = c.save()
+            t.look?.enter(c, rect)
+            drawSlider(c, t, th, dx)
+            t.look?.leave()
+            c.restoreToCount(saved)
+        }
+    }
+
+    private fun drawSlider(c: Canvas, t: DeckTile, th: Theme, dx: Float) {
+        run {
+            labelPaint.typeface = CardLook.medium
+            val labelSize = labelSize(t, rect)
             val g = sliderGeom(t, rect, labelSize)
             val v = values[t.id] ?: -1f
             val tr = g.track
@@ -545,23 +638,25 @@ class DeckView(context: Context) : View(context) {
         }
     }
 
-    private fun drawLive(c: Canvas, page: DeckPage, th: Theme, dx: Float): Long {
+    private fun drawLive(c: Canvas, page: DeckPage, theme: Theme, dx: Float): Long {
         var delay = 0L
         fun pick(v: Long) { if (v > 0 && (delay == 0L || v < delay)) delay = v }
         for (t in page.tiles) {
-            if (t.id in broken) { drawBroken(c, t, page, th, dx); continue }
+            if (t.id in broken) { drawBroken(c, t, page, theme, dx); continue }
+            val th = t.look?.theme ?: theme
             val saveCount = c.save()
             try {
             if (t.pulse && toggles[t.id] == true) {
-                tileRect(t, page, th, pulseRect)
+                tileRect(t, page, theme, pulseRect)
                 pulseRect.offset(dx, 0f)
                 pick(widgets.drawPulse(c, pulseRect, th, t.on?.color ?: t.color ?: th.accent))
                 continue
             }
             if (t.live == null && t.media == null && !t.widget) continue
-            tileRect(t, page, th, rect)
+            tileRect(t, page, theme, rect)
             rect.offset(dx, 0f)
-            val alpha = cardAlpha(page, th)
+            t.look?.enter(c, rect, picture(t))
+            val alpha = cardAlpha(page, th, t.look)
             if (t.widget) {
                 pick(when {
                     t.clock != null -> widgets.drawClock(c, t, rect, th, alpha)
@@ -582,6 +677,7 @@ class DeckView(context: Context) : View(context) {
                 post { showToast(I18n.t("{0} failed and was closed", name)) }
                 pick(16)
             } finally {
+                t.look?.leave()
                 c.restoreToCount(saveCount)
             }
         }
@@ -628,7 +724,7 @@ class DeckView(context: Context) : View(context) {
 
     private fun inMuteZone(t: DeckTile, page: DeckPage, th: Theme, x: Float, y: Float): Boolean {
         tileRect(t, page, th, rect)
-        val labelSize = (min(rect.height() * 0.13f, rect.width() * 0.12f)).coerceIn(10f * density, 17f * density)
+        val labelSize = labelSize(t, rect)
         val g = sliderGeom(t, rect, labelSize)
 
         muteCenters[t.id]?.let { if (kotlin.math.hypot(x - it.x, y - it.y) < 34 * density) return true }
@@ -638,7 +734,7 @@ class DeckView(context: Context) : View(context) {
 
     private fun updateSlider(t: DeckTile, page: DeckPage, th: Theme, x: Float, y: Float, final: Boolean) {
         tileRect(t, page, th, rect)
-        val labelSize = (min(rect.height() * 0.13f, rect.width() * 0.12f)).coerceIn(10f * density, 17f * density)
+        val labelSize = labelSize(t, rect)
         val g = sliderGeom(t, rect, labelSize)
         val raw = (if (g.vertical) (g.track.bottom - y) / g.track.height() else (x - g.track.left) / g.track.width()).coerceIn(0f, 1f)
         // 2% steps, same as the PC side.
@@ -790,9 +886,10 @@ class DeckView(context: Context) : View(context) {
             if (k > 0f) {
                 tileRect(t, page, th, rect)
                 fill.color = t.color ?: th.press; fill.alpha = (70 * k).toInt()
-                c.drawRoundRect(rect, th.radius, th.radius, fill); fill.alpha = 255
+                val rad = t.look?.radius ?: th.radius
+                c.drawRoundRect(rect, rad, rad, fill); fill.alpha = 255
                 stroke.color = t.color ?: th.press; stroke.alpha = (255 * k).toInt(); stroke.strokeWidth = 2f * density
-                c.drawRoundRect(rect, th.radius, th.radius, stroke); stroke.alpha = 255
+                c.drawRoundRect(rect, rad, rad, stroke); stroke.alpha = 255
             }
             c.restore()
         }
@@ -818,7 +915,7 @@ class DeckView(context: Context) : View(context) {
 
         fill.color = (t.color ?: th.press)
         fill.alpha = (70 * k).toInt()
-        val r = th.radius * s
+        val r = (t.look?.radius ?: th.radius) * s
         c.drawRoundRect(rect, r, r, fill)
         fill.alpha = 255
         stroke.color = t.color ?: th.press
@@ -925,9 +1022,15 @@ class DeckView(context: Context) : View(context) {
                 }
                 mediaDown = null; mediaHit = null
                 if (hit?.media != null) {
-                    media.hit(hit, e.x, e.y)?.let { mediaDown = hit; mediaHit = it; invalidate() }
+                    val at = inside(hit, page, l.theme, e.x, e.y)
+                    media.hit(hit, at.x, at.y)?.let { mediaDown = hit; mediaHit = it; invalidate() }
                 }
                 timerDown = if (hit?.timer != null) hit else null
+                dropZone()
+                if (hit?.pv != null) {
+                    tileRect(hit, page, l.theme, rect)
+                    CardRuns.zoneAt(hit.id, e.x - rect.left, e.y - rect.top)?.let { zoneDown = hit to it; CardRuns.pressed = it.key; invalidate() }
+                }
                 downTile = if (hit?.live != null || hit?.media != null || hit?.widget == true) null else hit
                 held = false
                 cancelGesture()
@@ -944,6 +1047,7 @@ class DeckView(context: Context) : View(context) {
                 val dx = e.x - downX
                 if (!swiping && abs(dx) > 18 * density && abs(dx) > abs(e.y - downY) && !page.folder && l.swipePages.size > 1) {
                     swiping = true; mediaDown = null; mediaHit = null; timerDown = null
+                    dropZone()
                     cancelPress()
                 }
                 if (swiping) {
@@ -980,7 +1084,7 @@ class DeckView(context: Context) : View(context) {
                         val key = mt.media!!.key
                         val cmd = mh.first
                         var v = mh.second
-                        if (cmd == "seek") media.hit(mt, e.x, e.y)?.takeIf { it.first == "seek" }?.let { v = it.second }
+                        if (cmd == "seek") inside(mt, page, l.theme, e.x, e.y).let { media.hit(mt, it.x, it.y) }?.takeIf { it.first == "seek" }?.let { v = it.second }
                         when (cmd) {
                             "play" -> MediaStore.optimisticToggle(key)
                             "seek" -> MediaStore.optimisticSeek(key, v)
@@ -988,10 +1092,22 @@ class DeckView(context: Context) : View(context) {
                         listener?.onMedia(mt, cmd, v)
                     }
                     mediaDown = null; mediaHit = null
+                    zoneDown?.let { (t, z) ->
+                        dropZone()
+                        tileRect(t, page, l.theme, rect)
+                        val slack = 6 * density
+                        val a = z.area
+                        if (e.x - rect.left in a.left - slack..a.right + slack && e.y - rect.top in a.top - slack..a.bottom + slack) tapZone(t, z)
+                        downTile = null
+                        return true
+                    }
                     timerDown?.let { tt ->
                         tileRect(tt, page, l.theme, rect)
                         if (rect.contains(e.x, e.y)) {
-                            when (widgets.timerHit(tt, rect, downX, downY)) {
+                            val at = inside(tt, page, l.theme, downX, downY)
+                            val s = tt.look?.scale ?: 1f
+                            rect.set(rect.left, rect.top, rect.left + rect.width() / s, rect.top + rect.height() / s)
+                            when (widgets.timerHit(tt, rect, at.x, at.y)) {
                                 "reset" -> TimerStore.reset(tt.id)
                                 "plus" -> TimerStore.addMinute(tt.id)
                                 else -> TimerStore.toggle(tt.id)
@@ -1009,6 +1125,7 @@ class DeckView(context: Context) : View(context) {
                 downTile = null
             }
             MotionEvent.ACTION_CANCEL -> {
+                dropZone()
                 muteDown = null
                 timerDown = null
                 mediaDown = null; mediaHit = null
@@ -1027,6 +1144,29 @@ class DeckView(context: Context) : View(context) {
         val now = SystemClock.uptimeMillis()
         presses.forEach { if (it.upAt < 0) it.upAt = now }
         downTile = null
+        invalidate()
+    }
+
+    private fun dropZone() { if (zoneDown != null) { zoneDown = null; CardRuns.pressed = null; invalidate() } }
+
+    private fun tapZone(t: DeckTile, z: CardZone) {
+        invalidate()
+        // Hata veren karta dokunuldu: bilgisayar yeniden dener, sonucunu kartın kendisi gösterir
+        if (z.button < 0 && z.row == null) { listener?.onCard(t, -1, null); return }
+        if (!CardRuns.tap(z.key, z.ask)) return
+        val b = t.buttons.getOrNull(z.button)
+        if (b?.nav == null) { listener?.onCard(t, z.button, z.row); return }
+        CardRuns.done(z.key, ok = true, strike = false)
+        when (b.nav) {
+            "back" -> back()
+            else -> b.target?.let { goTo(it, pushFolder = b.nav == "folder") }
+        }
+    }
+
+    /** Bilgisayar işin sonucunu bildirdi. */
+    fun cardDone(tile: String, button: Int, row: String?, ok: Boolean) {
+        val key = if (row != null) CardRuns.row(tile, row) else CardRuns.button(tile, button)
+        CardRuns.done(key, ok, strike = row != null && PluginStore.get(tile)?.rich?.layout == "list")
         invalidate()
     }
 

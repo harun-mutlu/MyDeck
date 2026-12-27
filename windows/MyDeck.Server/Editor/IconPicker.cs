@@ -162,6 +162,10 @@ sealed class IconPicker : DarkForm
         Shown += (_, _) => _search.Focus();
     }
 
+    /// <summary>Bütün simgeler, arama sözleriyle.</summary>
+    public static List<(string Hex, string Names, string Label)> All() => _allCached ??= BuildAll();
+    static List<(string Hex, string Names, string Label)>? _allCached;
+
     static List<(string, string, string)> BuildAll()
     {
         var list = Named
@@ -218,9 +222,11 @@ sealed class IconPicker : DarkForm
 
 sealed class IconGrid : Control
 {
-    const int Cell = 60, Gap = 6, Pad = 12, Bar = 6;
+    int Gap = 6, Pad = 12, Bar = 6;
+    int Cell = 60;
+    int _fixed;
 
-    readonly string _color;
+    string _color;
     readonly Dictionary<string, Image?> _cache = new();
     readonly ToolTip _tip = new();
     List<(string Hex, string Names, string Label)> _items = new();
@@ -228,6 +234,30 @@ sealed class IconGrid : Control
     string? _tipShown;
 
     public event Action<string>? Picked;
+
+    /// <summary>Sütun sayısı belli, kenar boşluksuz küçük düzen; ayar panelinde kullanılıyor.</summary>
+    public static IconGrid Compact(int columns, bool scrolls) => new(Ui.Hex(Ui.Ink2))
+    {
+        _fixed = columns, Gap = 5, Pad = 0, Bar = scrolls ? 6 : 0, BackColor = Ui.Panel,
+    };
+
+    [System.ComponentModel.DefaultValue(null)]
+    public string? Current { get => _current; set { if (_current == value) return; _current = value; Invalidate(); } }
+    string? _current;
+
+    public bool Scrolls => MaxScroll > 0;
+    public int CellSize => Cell;
+
+    protected override void OnResize(EventArgs e)
+    {
+        if (_fixed > 0)
+        {
+            var c = Math.Max(20, (Width - (Bar > 0 ? Bar + 4 : 0) - (_fixed - 1) * Gap) / _fixed);
+            if (c != Cell) { Cell = c; foreach (var i in _cache.Values) i?.Dispose(); _cache.Clear(); }
+        }
+        base.OnResize(e);
+        ScrollTo(_scroll);
+    }
 
     public IconGrid(string color)
     {
@@ -245,7 +275,7 @@ sealed class IconGrid : Control
         Invalidate();
     }
 
-    int Columns => Math.Max(1, (Width - Pad * 2 - Bar + Gap) / (Cell + Gap));
+    int Columns => _fixed > 0 ? _fixed : Math.Max(1, (Width - Pad * 2 - Bar + Gap) / (Cell + Gap));
     int Rows => (_items.Count + Columns - 1) / Columns;
     int ContentHeight => Pad * 2 + Rows * (Cell + Gap) - Gap;
     int MaxScroll => Math.Max(0, ContentHeight - Height);
@@ -265,7 +295,7 @@ sealed class IconGrid : Control
     {
         var cols = Columns;
         var used = cols * (Cell + Gap) - Gap;
-        var left = Math.Max(Pad, (Width - Bar - used) / 2);
+        var left = _fixed > 0 ? 0 : Math.Max(Pad, (Width - Bar - used) / 2);
         return new Rectangle(left + i % cols * (Cell + Gap), Pad + i / cols * (Cell + Gap) - _scroll, Cell, Cell);
     }
 
@@ -294,7 +324,7 @@ sealed class IconGrid : Control
     Image? Icon(string hex)
     {
         if (_cache.TryGetValue(hex, out var img)) return img;
-        var png = IconRenderer.Render("glyph:" + hex, 30, _color);
+        var png = IconRenderer.Render("glyph:" + hex, Cell / 2, _color);
         img = png is null ? null : Image.FromStream(new MemoryStream(png));
         _cache[hex] = img;
         return img;
@@ -325,6 +355,7 @@ sealed class IconGrid : Control
             using var path = Round(r, 8);
             g.FillPath(i == _hover ? hot : card, path);
             g.DrawPath(border, path);
+            if (_items[i].Hex == _current) using (var on = new Pen(Ui.Cyan, 1.6f)) g.DrawPath(on, path);
             var img = Icon(_items[i].Hex);
             if (img is not null)
                 g.DrawImage(img, r.X + (Cell - img.Width) / 2, r.Y + (Cell - img.Height) / 2, img.Width, img.Height);
@@ -422,12 +453,6 @@ sealed class IconGrid : Control
         _tip.Hide(this);
         Invalidate();
         base.OnMouseLeave(e);
-    }
-
-    protected override void OnResize(EventArgs e)
-    {
-        base.OnResize(e);
-        ScrollTo(_scroll);
     }
 
     protected override void Dispose(bool disposing)

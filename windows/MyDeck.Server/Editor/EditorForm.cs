@@ -4,7 +4,7 @@ using MyDeck.Server.Core;
 
 namespace MyDeck.Server.Editor;
 
-sealed class EditorForm : DarkForm
+sealed partial class EditorForm : DarkForm
 {
     readonly DeckServer _server;
     Profile _profile;
@@ -16,54 +16,33 @@ sealed class EditorForm : DarkForm
     readonly ModernStepper _cols, _rows;
     readonly ModernToggle _startPage, _smartReturn, _folderToggle;
     readonly FlowLayoutPanel _appChips;
-    readonly ModernSegmented _gesture, _shape, _tabs;
-    readonly Label _pageTitle, _pageSub, _tileTitle, _tileSub, _saveState, _devicePill;
-    readonly FlowLayoutPanel[] _tabPages = new FlowLayoutPanel[3];
-    readonly Label _kindEmpty;
-    readonly ScrollPanel _inspector;
+    readonly ModernSegmented _shape;
+    readonly Label _pageTitle, _pageSub, _pageWarn, _saveState, _devicePill;
     readonly ModernTextBox _search;
     readonly Label _gridInfo;
-    string _gestureKey = "tap";
     readonly Label _status;
-    readonly Panel _props;
-    readonly Panel _noSelection;
 
-    readonly TextBox _label, _sub;
-    readonly Button _iconButton, _colorButton, _colorClear;
-    readonly ComboBox _actionType;
-    readonly FlowLayoutPanel _actionPanel;
-    readonly TextBox _keys, _path, _args, _url;
-    readonly Button _recordKeys;
-    readonly ComboBox _media, _targetPage;
-    readonly ComboBox _kind, _source, _sliderTarget;
-    readonly FlowLayoutPanel _toggleBox, _sliderBox, _looks;
-    readonly Button _offTab, _onTab;
-    readonly Label _actionCaption, _systemHint;
+    FlowLayoutPanel _sliderBox = null!;
+    ComboBox _sliderTarget = null!;
 
-    readonly FlowLayoutPanel _liveBox, _presetRow, _metricRow, _metric2Row, _infoRow, _styleRow, _colorModeRow, _color2Row;
-    readonly ComboBox _preset, _metric, _metric2, _style, _seconds, _colorMode;
+    FlowLayoutPanel _liveBox = null!, _presetRow = null!, _metricRow = null!, _metric2Row = null!, _infoRow = null!, _styleRow = null!, _colorModeRow = null!, _color2Row = null!;
+    ComboBox _preset = null!, _metric = null!, _metric2 = null!, _style = null!, _seconds = null!, _colorMode = null!;
     readonly ComboBox[] _info = new ComboBox[4];
-    readonly Button _color2, _color2Clear;
+    Button _color2 = null!, _color2Clear = null!;
 
-    readonly FlowLayoutPanel _gifBox;
-    readonly Button _gifPick, _gifClear;
-    readonly ComboBox _gifFill, _gifPlay;
-    static readonly (string Key, string Name)[] GifFills = { ("bg", T("Tile background (text on top)")), ("icon", T("Instead of the icon")) };
-    static readonly (string Key, string Name)[] GifPlays = { ("always", T("Always play")), ("press", T("Play while pressed")), ("once", T("Play once when pressed")) };
+    FlowLayoutPanel _mediaBox = null!;
+    ComboBox _mediaApp = null!;
+    ModernToggle _mediaTint = null!, _mediaControls = null!, _mediaTimes = null!;
 
-    readonly FlowLayoutPanel _mediaBox;
-    readonly ComboBox _mediaApp;
-    readonly ModernToggle _mediaTint, _mediaControls, _mediaTimes;
+    FlowLayoutPanel _clockBox = null!, _timerBox = null!, _weatherBox = null!;
+    CityBox _city = null!;
+    ComboBox _clockStyle = null!, _clockZone = null!, _timerMode = null!, _timerPreset = null!, _weatherView = null!;
+    ModernToggle _clockSec = null!, _clockDate = null!;
+    ModernStepper _timerMin = null!, _timerSec = null!;
+    FlowLayoutPanel _timerLength = null!;
 
-    readonly FlowLayoutPanel _clockBox, _timerBox, _weatherBox;
-    readonly CityBox _city;
-    readonly ComboBox _clockStyle, _clockZone, _timerMode, _timerPreset, _weatherView;
-    readonly ModernToggle _clockSec, _clockDate;
-    readonly ModernStepper _timerMin, _timerSec;
-    readonly FlowLayoutPanel _timerLength;
+    FlowLayoutPanel _pluginBox = null!, _pluginFields = null!;
 
-    readonly FlowLayoutPanel _pluginBox, _pluginFields, _pluginActFields;
-    readonly ComboBox _pluginData, _pluginAct;
     sealed record PluginChoice(string Plugin, PluginItem Item, string Name)
     {
         public override string ToString() => Name;
@@ -82,11 +61,21 @@ sealed class EditorForm : DarkForm
     {
         (T("Tea"), 180), (T("Egg"), 420), ("Pomodoro", 1500), (T("Break"), 300), (T("Brew"), 900), (T("Pasta"), 600), (T("Laundry"), 3600),
     };
+    // Eklentinin zengin kartı birden çok biçimde çizilebiliyorsa burada seçilir
+    FlowLayoutPanel _richBox = null!;
+    ComboBox _richView = null!;
+    string[] _richKeys = Array.Empty<string>();
+    static string RichName(string key) => key switch
+    {
+        "values" => T("With bars"), "rings" => T("With rings"), "list" => T("As a list"),
+        "graph" => T("Graph"), "number" => T("Only the last value"),
+        "cover" => T("Fill the tile"), "whole" => T("Show the whole picture"),
+        "status" => T("Status lights"), _ => key,
+    };
+
     static readonly (string Key, string Name)[] WeatherViews =
         { ("now", T("Now")), ("hours", T("Now + hourly (2×2 and larger)")), ("tomorrow", T("Tomorrow")) };
     readonly System.Windows.Forms.Timer _liveTimer = new() { Interval = 1000 };
-    bool _editOn;
-    string? _shownTileId;
 
     readonly System.Windows.Forms.Timer _saveTimer = new() { Interval = 250 };
     readonly Stack<string> _undo = new(), _redo = new();
@@ -94,23 +83,6 @@ sealed class EditorForm : DarkForm
     DateTime _lastUndoAt;
     bool _loading, _recording;
     Tile? _clipboard;
-
-    static readonly (string Type, string Name)[] ActionTypes =
-    {
-        ("", T("None")), ("keys", T("Keyboard shortcut")), ("media", T("Media and volume")), ("run", T("Open a program or file")),
-        ("url", T("Open a web address")), ("lock", T("Lock the screen")), ("page", T("Go to page")), ("folder", T("Open a folder")), ("back", T("Go back")),
-        ("text", T("Type text")), ("obs", T("OBS Studio")), ("ha", T("Home Assistant")),
-        ("plugin", T("Plugin")), ("multi", T("Several actions (in order)")), ("setvar", T("Set a variable")), ("if", T("Condition (if…)")),
-    };
-
-    static readonly (string Kind, string Name)[] Kinds =
-    {
-        ("button", T("Button")), ("toggle", T("On / off")), ("slider", T("Slider")),
-        ("graph", T("Live graph (CPU, GPU, RAM…)")), ("ring", T("Ring gauge")), ("gauge", T("Half-circle gauge")),
-        ("net", T("Network graph")), ("procs", T("Top CPU users")), ("media", T("Now playing")),
-        ("clock", T("Clock and date")), ("timer", T("Timer / stopwatch")), ("weather", T("Weather")),
-        ("plugin", T("Plugin data tile")),
-    };
 
     sealed record Preset(string Name, string Label, string Metric, string? Metric2, string[] Info);
 
@@ -136,19 +108,6 @@ sealed class EditorForm : DarkForm
     {
         public override string ToString() => Name;
     }
-
-    static readonly (string Source, string Name)[] Sources =
-    {
-        ("local", T("MyDeck remembers (two actions)")), ("mute", T("Speaker muted (Windows)")), ("micmute", T("Mic muted (Windows)")),
-        ("obsrecord", T("OBS recording")), ("obsstream", T("OBS streaming")), ("obsvcam", T("OBS virtual camera")),
-        ("plugin", T("Plugin")),
-    };
-
-    static readonly (string Key, string Name)[] MediaKeys =
-    {
-        ("playpause", T("Play / Pause")), ("next", T("Next")), ("prev", T("Previous")), ("stop", T("Stop")),
-        ("volup", T("Volume +")), ("voldown", T("Volume −")), ("mute", T("Mute")),
-    };
 
     public EditorForm(DeckServer server)
     {
@@ -274,41 +233,143 @@ sealed class EditorForm : DarkForm
             ForeColor = Ui.Muted, Width = 236, Height = 48, Margin = new Padding(0, 2, 0, 0), Font = Ui.Small,
         });
 
-        var right = new Panel { Dock = DockStyle.Right, Width = 316, BackColor = Ui.Panel };
-        _props = new Panel { Dock = DockStyle.Fill, BackColor = Ui.Panel };
-        var p = Ui.Stack();
-        p.Controls.Add(Ui.Caption(T("Tile type")));
-        _kind = Ui.Combo();
-        foreach (var (_, name) in Kinds) _kind.Items.Add(name);
-        _kind.SelectedIndexChanged += (_, _) => ChangeKind();
-        p.Controls.Add(_kind);
+        _canvas = new DeckCanvas { Dock = DockStyle.Fill, Profile = _profile, Device = server.LastDeviceSize, Server = server };
+        _canvas.Missing = t => t == _newTile ? null : Jobs.Missing(t, _profile, _server);
+        BuildPanel();
 
-        _toggleBox = Ui.Stack();
-        _toggleBox.Controls.Add(Ui.Caption(T("Where the state comes from")));
-        _source = Ui.Combo();
-        foreach (var (_, name) in Sources) _source.Items.Add(name);
-        _source.SelectedIndexChanged += (_, _) =>
+        _liveTimer.Tick += (_, _) =>
         {
-            if (_loading || _canvas.Selected is not { } t || _source.SelectedIndex < 0) return;
-            PushUndo("source");
-            t.Source = Sources[_source.SelectedIndex].Source;
-            t.Plugin = t.Source == "plugin" ? t.Plugin ?? FirstPluginData() : null;
-            FillPluginData(t);
-            ApplyKindVisibility(t);
-            _canvas.Invalidate();
-            ScheduleSave();
+            var gifs = _page?.Tiles.Any(t => t.Gif?.Path is not null) == true;
+            var sliders = _page?.Tiles.Any(t => t.Kind == "slider") == true;
+            _liveTimer.Interval = _page?.Tiles.Any(t => t.Kind == "weather") == true ? 33 : gifs ? 60 : sliders ? 250 : 1000;
+            if ((gifs || sliders || _page?.Tiles.Any(t => t.IsLive || t.Kind is "media" or "clock" or "weather" or "plugin") == true) && _drag0()) _canvas.Invalidate();
+            if (_canvas.Selected is { Kind: "plugin" } pt && _open == "tap" && RichKeys(pt) is { } keys && !keys.SequenceEqual(_richKeys)) LateRich(pt);
+            if (_canvas.Selected is { Kind: "plugin" } lt) LateLook(lt);
+            if (_canvas.Selected is { } st && (Jobs.Shows(st) || st.Kind == "slider" || st.Gif?.Path is not null)) _stage.Invalidate();
         };
-        _toggleBox.Controls.Add(_source);
-        _toggleBox.Controls.Add(Ui.Caption(T("Editing state")));
-        var tabs = Ui.Row();
-        _offTab = Ui.Button(T("Off state"), width: 127);
-        _onTab = Ui.Button(T("On state"), width: 127);
-        _offTab.Click += (_, _) => SetEditOn(false);
-        _onTab.Click += (_, _) => SetEditOn(true);
-        tabs.Controls.AddRange(new Control[] { _offTab, _onTab });
-        _toggleBox.Controls.Add(tabs);
-        p.Controls.Add(_toggleBox);
+        _liveTimer.Start();
+        FormClosed += (_, _) => _liveTimer.Dispose();
+        _canvas.SelectionChanged += ShowSelection;
+        _canvas.BeforeChange += PushUndo;
+        _canvas.Changed += ScheduleSave;
+        _canvas.EmptyCellClicked += AddTile;
+        _canvas.ContextMenuAt += ShowContextMenu;
 
+        var center = new Panel { Dock = DockStyle.Fill, BackColor = Ui.Bg, Padding = new Padding(22, 16, 22, 12) };
+        var centerHead = new Panel { Dock = DockStyle.Top, Height = 56, BackColor = Ui.Bg };
+        _pageTitle = new Label { Font = new Font("Segoe UI Semibold", 17f), ForeColor = Ui.Ink, AutoSize = true, Location = new Point(0, 0) };
+        _pageSub = new Label { Font = Ui.Small, ForeColor = Ui.Muted, AutoSize = true, Location = new Point(2, 34) };
+        var showOnTablet = Ui.Button(T("Show on tablet")); ((ModernButton)showOnTablet).Glyph = Fx.I.Tablet;
+        showOnTablet.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        showOnTablet.Click += (_, _) =>
+        {
+            if (_page is null) return;
+            Save();
+            _server.ShowPageOnTablets(_page.Id);
+            SetStatus(T("Tablet switched to “{0}”", _page.Name), Ui.Good);
+        };
+        _pageWarn = new Label { Font = Ui.Small, ForeColor = Ui.Warn, AutoSize = true };
+        centerHead.Controls.AddRange(new Control[] { _pageTitle, _pageSub, _pageWarn, showOnTablet });
+        centerHead.Resize += (_, _) => showOnTablet.Location = new Point(centerHead.Width - showOnTablet.Width, 6);
+
+        var lib = new TableLayoutPanel { Dock = DockStyle.Bottom, Height = 60, BackColor = Ui.Bg, ColumnCount = 9, RowCount = 1, Padding = new Padding(0, 6, 0, 0) };
+        var libHead = new Label
+        {
+            Dock = DockStyle.Bottom, Height = 24, ForeColor = Ui.Muted, Font = Ui.Small, TextAlign = ContentAlignment.BottomLeft,
+            Text = T("Add a tile: pick a kind or click an empty spot on the page"),
+        };
+        var n = 0;
+        foreach (var (name, glyph, job, cat) in new (string, string, string?, string?)[]
+        {
+            (T("Button"), Fx.I.Touch, null, "prog"), (T("On / off"), Fx.I.ToggleIcon, "local", null), (T("Slider"), Fx.I.Sliders, "slider", null),
+            (T("Graph"), Fx.I.Chart, "cpu", null), (T("Media"), Fx.I.Music, "media", null), (T("Clock"), Fx.I.Clock, "clock", null),
+            (T("Counter"), Fx.I.History, "timer", null), (T("Forecast"), Fx.I.Cloud, "weather", null), ("Discord", Fx.I.Mic, null, "discord"),
+        })
+        {
+            lib.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 9));
+            var b = new ModernButton { Text = name, Glyph = glyph, Stacked = true, Dock = DockStyle.Fill, Margin = new Padding(n == 0 ? 0 : 3, 0, n == 8 ? 0 : 3, 0), Font = Ui.Small };
+            b.Click += (_, _) => AddFromStrip(job, cat);
+            lib.Controls.Add(b, n++, 0);
+        }
+        center.Controls.Add(_canvas);
+        center.Controls.Add(centerHead);
+        center.Controls.Add(libHead);
+        center.Controls.Add(lib);
+        BuildJobs(center);
+        _canvas.BackColor = Ui.Bg;
+
+        var top = new Panel { Dock = DockStyle.Top, Height = 54, BackColor = Ui.Panel, Padding = new Padding(14, 0, 14, 0) };
+        var logo = Fx.Logo(30); logo.Location = new Point(14, 12);
+        var brand = new Label { Text = "MyDeck", Font = new Font("Segoe UI Semibold", 12f), ForeColor = Ui.Ink, AutoSize = true, Location = new Point(52, 15) };
+        _search = (ModernTextBox)Ui.TextBox();
+        _search.Width = 300;
+        _search.PlaceholderText = T("Search tiles or pages · Enter  (Ctrl+K)");
+        _search.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; RunSearch(); } else if (e.KeyCode == Keys.Escape) { _search.Text = ""; _canvas.Focus(); } };
+        var searchHost = new FlowLayoutPanel { Location = new Point(140, 9), Size = new Size(300, 38), BackColor = Ui.Panel, Margin = Padding.Empty, WrapContents = false };
+        _search.Margin = Padding.Empty;
+        searchHost.Controls.Add(_search);
+        _devicePill = new Label { AutoSize = false, Size = new Size(230, 28), Location = new Point(456, 13), Font = Ui.Small, TextAlign = ContentAlignment.MiddleCenter };
+        _devicePill.Paint += PaintDevicePill;
+        var tools = new FlowLayoutPanel { Dock = DockStyle.Right, Width = 470, BackColor = Ui.Panel, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Padding = new Padding(0, 10, 0, 0) };
+        var virt = Ui.Button(T("Virtual deck"), primary: true); ((ModernButton)virt).Glyph = Fx.I.Monitor;
+        virt.Margin = new Padding(10, 0, 0, 0);
+        virt.Click += (_, _) => { Save(); VirtualDeck.Open(_server); };
+        var backupBtn = ModernButton.Icon(Fx.I.Library, T("Backup and sharing"));
+        backupBtn.Click += (_, _) =>
+        {
+            var m = new ContextMenuStrip { ShowImageMargin = false };
+            m.Items.Add(T("Back up…"), null, (_, _) => ExportBackup());
+            m.Items.Add(T("Load a backup or add a package…"), null, (_, _) => ImportBackup());
+            m.Items.Add(T("Share this page…"), null, (_, _) => SharePage());
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add(T("Restore an earlier version…"), null, (_, _) => RestoreAuto());
+            m.Show(backupBtn, new Point(0, backupBtn.Height));
+        };
+        var sep1 = new Panel { Width = 1, Height = 22, BackColor = Ui.Border, Margin = new Padding(8, 6, 8, 0) };
+        var sep2 = new Panel { Width = 1, Height = 22, BackColor = Ui.Border, Margin = new Padding(8, 6, 8, 0) };
+        var tabletB = ModernButton.Icon(Fx.I.Tablet, T("Tablet settings")); tabletB.Click += (_, _) => EditTablet();
+        var pluginsB = ModernButton.Icon(Fx.I.Puzzle, T("Plugins")); pluginsB.Click += (_, _) => EditPlugins();
+        var eventsB = ModernButton.Icon(Fx.I.Bolt, T("Variables and events")); eventsB.Click += (_, _) => EditEvents();
+        var looksB = ModernButton.Icon(Fx.I.Palette, T("Appearance and wallpaper (tablet)")); looksB.Click += (_, _) => EditAppearance();
+        var redoB = ModernButton.Icon(Fx.I.Redo, T("Redo (Ctrl+Y)")); redoB.Click += (_, _) => Redo();
+        var undoB = ModernButton.Icon(Fx.I.Undo, T("Undo (Ctrl+Z)")); undoB.Click += (_, _) => Undo();
+        tools.Controls.AddRange(new Control[] { virt, sep1, backupBtn, tabletB, pluginsB, eventsB, looksB, sep2, redoB, undoB });
+        top.Controls.AddRange(new Control[] { logo, brand, searchHost, _devicePill, tools });
+        var topLine = new Panel { Dock = DockStyle.Top, Height = 1, BackColor = Ui.Border };
+
+        var statusBar = new Panel { Dock = DockStyle.Bottom, Height = 32, BackColor = Ui.Panel, Padding = new Padding(16, 0, 16, 0) };
+        _status = new Label { Dock = DockStyle.Fill, ForeColor = Ui.Muted, TextAlign = ContentAlignment.MiddleLeft, Font = Ui.Small };
+        _saveState = new Label { Dock = DockStyle.Right, Width = 200, ForeColor = Ui.Good, TextAlign = ContentAlignment.MiddleRight, Font = Ui.Small, Text = T("Saved") };
+        statusBar.Controls.Add(_status);
+        statusBar.Controls.Add(_saveState);
+        var statusLine = new Panel { Dock = DockStyle.Bottom, Height = 1, BackColor = Ui.Border };
+        var leftLine = new Panel { Dock = DockStyle.Left, Width = 1, BackColor = Ui.Border };
+        var rightLine = new Panel { Dock = DockStyle.Right, Width = 1, BackColor = Ui.Border };
+
+        Controls.Add(center);
+        Controls.Add(rightLine);
+        Controls.Add(_side);
+        Controls.Add(leftLine);
+        Controls.Add(left);
+        Controls.Add(statusLine);
+        Controls.Add(statusBar);
+        Controls.Add(topLine);
+        Controls.Add(top);
+        server.ClientsChanged += OnClientsChanged;
+        FormClosed += (_, _) => server.ClientsChanged -= OnClientsChanged;
+
+        _saveTimer.Tick += (_, _) => { _saveTimer.Stop(); Save(); };
+        server.DeviceSizeChanged += OnDeviceSize;
+        FormClosed += (_, _) => server.DeviceSizeChanged -= OnDeviceSize;
+
+        FitSide();
+        RefreshPages();
+        ShowPage(_profile.Pages.FirstOrDefault(pg => pg.Id == _profile.Start) ?? _profile.Pages[0]);
+        SetStatus(T("Preview {0}×{1} · changes go to the tablet right away", _canvas.Device.Width, _canvas.Device.Height), Ui.Muted);
+    }
+
+    void BuildKindBoxes(FlowLayoutPanel p)
+    {
         _sliderBox = Ui.Stack();
         _sliderBox.Controls.Add(Ui.Caption(T("Which audio")));
         _sliderTarget = Ui.Combo();
@@ -364,7 +425,7 @@ sealed class EditorForm : DarkForm
         _metric2 = MetricCombo(includeNone: true, includeText: false);
         _metric2.SelectedIndexChanged += (_, _) =>
         {
-            if (_metric2.SelectedItem is MetricItem m) Edit("live.metric2", t => { L(t).Metric2 = m.Key; ApplyKindVisibility(t); });
+            if (_metric2.SelectedItem is MetricItem m) Edit("live.metric2", t => L(t).Metric2 = m.Key, refresh: true);
         };
         _metric2Row.Controls.Add(_metric2);
         _liveBox.Controls.Add(_metric2Row);
@@ -385,10 +446,10 @@ sealed class EditorForm : DarkForm
         _styleRow = Ui.Stack();
         _styleRow.Controls.Add(Ui.Caption(T("Graph type and period")));
         var styleLine = Ui.Row();
-        _style = Ui.Combo(); _style.Width = 127; _style.Margin = new Padding(0, 0, 6, 0);
+        _style = Ui.Combo(); _style.Width = 127; _style.Margin = new Padding(0, 0, 6, 0); _style.Tag = "flex";
         foreach (var (_, name) in Styles) _style.Items.Add(name);
         _style.SelectedIndexChanged += (_, _) => { if (_style.SelectedIndex >= 0) Edit("live.style", t => L(t).Style = Styles[_style.SelectedIndex].Key); };
-        _seconds = Ui.Combo(); _seconds.Width = 127;
+        _seconds = Ui.Combo(); _seconds.Tag = "flex"; _seconds.Margin = Padding.Empty;
         foreach (var (_, name) in Durations) _seconds.Items.Add(name);
         _seconds.SelectedIndexChanged += (_, _) => { if (_seconds.SelectedIndex >= 0) Edit("live.sec", t => L(t).Seconds = Durations[_seconds.SelectedIndex].Sec); };
         styleLine.Controls.AddRange(new Control[] { _style, _seconds });
@@ -406,7 +467,7 @@ sealed class EditorForm : DarkForm
         _color2Row = Ui.Stack();
         _color2Row.Controls.Add(Ui.Caption(T("Second line color")));
         var c2Line = Ui.Row();
-        _color2 = Ui.Button(T("Automatic"), width: 120); _color2.Height = 34;
+        _color2 = Ui.Button(T("Automatic"), width: 120); _color2.Height = 34; _color2.Tag = "flex";
         _color2.Click += (_, _) => PickColor2();
         _color2Clear = Ui.Button("×", width: 40); _color2Clear.Height = 34;
         _color2Clear.Click += (_, _) => Edit("live.color2", t => L(t).Color2 = null, refresh: true);
@@ -433,7 +494,6 @@ sealed class EditorForm : DarkForm
         _mediaControls = Check(T("Previous / play / next buttons"), "media.ctl", (m, v) => m.Controls = v ? null : false);
         _mediaTimes = Check(T("Elapsed and remaining time"), "media.times", (m, v) => m.Times = v ? null : false);
         var mediaHint = Hint(T("Automatic means the app playing right now."));
-        mediaHint.Height = 76;
         _mediaBox.Controls.AddRange(new Control[] { _mediaApp, mediaRefresh, _mediaTint, _mediaControls, _mediaTimes, mediaHint });
 
         _liveBox.Controls.Add(Hint(T("If the subtext is empty, the hardware name is shown.")));
@@ -482,7 +542,6 @@ sealed class EditorForm : DarkForm
                 Tm(t).Mode = m == "countdown" ? null : m;
                 if (IsDefaultLabel(t.Label, "Timer", "Zamanlayıcı", "Stopwatch", T("Stopwatch"))) t.Label = m == "stopwatch" ? T("Stopwatch") : T("Timer");
             }, refresh: true);
-            _loading = true; _label.Text = _canvas.Selected?.Label ?? ""; _loading = false;
         };
         _timerBox.Controls.Add(_timerMode);
         _timerLength = Ui.Stack();
@@ -512,7 +571,6 @@ sealed class EditorForm : DarkForm
         _timerLength.Controls.Add(len);
         _timerBox.Controls.Add(_timerLength);
         var timerHint = Hint(T("Tap the middle to start or pause. +1 adds a minute, ↺ resets."));
-        timerHint.Height = 62;
         _timerBox.Controls.Add(timerHint);
         p.Controls.Add(_timerBox);
 
@@ -523,328 +581,26 @@ sealed class EditorForm : DarkForm
         _weatherView.SelectedIndexChanged += (_, _) => { if (_weatherView.SelectedIndex >= 0) Edit("wx.view", t => W(t).View = WeatherViews[_weatherView.SelectedIndex].Key); };
         _weatherBox.Controls.Add(_weatherView);
         _weatherBox.Controls.Add(Ui.Caption(T("City for all weather tiles")));
-        _city = new CityBox(server, 262);
+        _city = new CityBox(_server, 262);
         _city.Picked += () => _canvas?.Invalidate();
         _weatherBox.Controls.Add(_city);
         _weatherBox.Controls.Add(Hint(T("If the tile's text is empty, the city name is shown.")));
         p.Controls.Add(_weatherBox);
 
         _pluginBox = Ui.Stack();
-        _pluginBox.Controls.Add(Ui.Caption(T("Which data")));
-        _pluginData = Ui.Combo();
-        _pluginData.SelectedIndexChanged += (_, _) =>
-        {
-            if (_loading || _pluginData.SelectedItem is not PluginChoice ch) return;
-            Edit("plugin.data", t =>
-            {
-                var sp = t.Plugin ??= new PluginSpec();
-                if (sp.Plugin != ch.Plugin || sp.Item != ch.Item.Id) sp.Args = null;
-                sp.Plugin = ch.Plugin; sp.Item = ch.Item.Id;
-                if (IsDefaultLabel(t.Label, "New tile", "Yeni kart") || PluginLabels().Contains(t.Label)) t.Label = ch.Item.Name;
-            });
-            if (_canvas.Selected is { } st) { _loading = true; _label.Text = st.Label ?? ""; BuildPluginFields(_pluginFields, ch.Item, st.Plugin!); _loading = false; }
-        };
-        _pluginBox.Controls.Add(_pluginData);
         _pluginFields = Ui.Stack();
         _pluginBox.Controls.Add(_pluginFields);
-        var pluginHint = Hint(T("Manage plugins with the Plugins button in the top bar."));
-        pluginHint.Height = 62;
-        _pluginBox.Controls.Add(pluginHint);
+        _richBox = Ui.Stack();
+        _richBox.Controls.Add(Ui.Caption(T("How should it be drawn?")));
+        _richView = Ui.Combo();
+        _richView.SelectedIndexChanged += (_, _) =>
+        {
+            var i = _richView.SelectedIndex;
+            if (i >= 0) Edit("plugin.view", t => { if (t.Plugin is { } s) s.View = i == 0 ? null : _richKeys[i]; });
+        };
+        _richBox.Controls.Add(_richView);
+        _pluginBox.Controls.Add(_richBox);
         p.Controls.Add(_pluginBox);
-
-        p.Controls.Add(Ui.Caption(T("Text")));
-        _label = Ui.TextBox(); _label.TextChanged += (_, _) => Edit("label", t => Set(t, "label", Empty(_label.Text)));
-        p.Controls.Add(_label);
-        p.Controls.Add(Ui.Caption(T("Subtext")));
-        _sub = Ui.TextBox(); _sub.TextChanged += (_, _) => Edit("sub", t => Set(t, "sub", Empty(_sub.Text)));
-        p.Controls.Add(_sub);
-
-        p.Controls.Add(Ui.Caption(T("Icon and color")));
-        var looks = _looks = Ui.Row();
-        _iconButton = Ui.Button(T("Choose icon…"), width: 120);
-        _iconButton.ImageAlign = ContentAlignment.MiddleLeft;
-        _iconButton.TextImageRelation = TextImageRelation.ImageBeforeText;
-        _iconButton.Height = 40;
-        _iconButton.Click += (_, _) => PickIcon();
-        _colorButton = Ui.Button(T("Color"), width: 80); _colorButton.Height = 40;
-        _colorButton.Click += (_, _) => PickColor();
-        _colorClear = Ui.Button("×", width: 40); _colorClear.Height = 40;
-        _colorClear.Click += (_, _) => Edit("color", t => Set(t, "color", null), refresh: true);
-        looks.Controls.AddRange(new Control[] { _iconButton, _colorButton, _colorClear });
-        p.Controls.Add(looks);
-
-        _gifBox = Ui.Stack();
-        _gifBox.Controls.Add(Ui.Caption(T("Animated GIF")));
-        var gifRow = Ui.Row();
-        _gifPick = Ui.Button(T("Choose GIF…"), width: 214);
-        _gifPick.Click += (_, _) => PickGif();
-        _gifClear = Ui.Button("×", width: 40);
-        _gifClear.Click += (_, _) => Edit("gif", t => t.Gif = null, refresh: true);
-        gifRow.Controls.AddRange(new Control[] { _gifPick, _gifClear });
-        _gifBox.Controls.Add(gifRow);
-        _gifFill = Ui.Combo();
-        foreach (var (_, n) in GifFills) _gifFill.Items.Add(n);
-        _gifFill.SelectedIndexChanged += (_, _) => { if (_gifFill.SelectedIndex >= 0) Edit("gif.fill", t => { if (t.Gif is not null) t.Gif.Fill = GifFills[_gifFill.SelectedIndex].Key; }); };
-        _gifPlay = Ui.Combo();
-        _gifPlay.Margin = new Padding(0, 4, 0, 0);
-        foreach (var (_, n) in GifPlays) _gifPlay.Items.Add(n);
-        _gifPlay.SelectedIndexChanged += (_, _) => { if (_gifPlay.SelectedIndex >= 0) Edit("gif.play", t => { if (t.Gif is not null) t.Gif.Play = GifPlays[_gifPlay.SelectedIndex].Key; }); };
-        _gifBox.Controls.AddRange(new Control[] { _gifFill, _gifPlay });
-        p.Controls.Add(_gifBox);
-
-        _actionCaption = Ui.Caption(T("When pressed"));
-        p.Controls.Add(_actionCaption);
-        _gesture = new ModernSegmented { Width = 260, Margin = new Padding(0, 0, 0, 8) };
-        _gesture.Items = new[] { T("Tap"), T("Hold"), T("Double tap") };
-        _gesture.SelectedIndexChanged += (_, _) =>
-        {
-            if (_loading || _canvas.Selected is not { } st) return;
-            _gestureKey = _gesture.SelectedIndex switch { 1 => "hold", 2 => "double", _ => "tap" };
-            _loading = true;
-            var ty = VAction(st)?.Type ?? "";
-            _actionType.SelectedIndex = Math.Max(0, Array.FindIndex(ActionTypes, a => a.Type == ty));
-            BuildActionPanel(st);
-            ApplyKindVisibility(st);
-            _loading = false;
-        };
-        p.Controls.Add(_gesture);
-        _actionType = Ui.Combo();
-        foreach (var (_, name) in ActionTypes) _actionType.Items.Add(name);
-        _actionType.SelectedIndexChanged += (_, _) => ChangeActionType();
-        p.Controls.Add(_actionType);
-
-        _actionPanel = Ui.Stack();
-        _actionPanel.Margin = new Padding(0, 6, 0, 0);
-        _systemHint = Hint(T("Pressing it changes the setting in Windows. If you change it elsewhere, the tablet updates too."));
-
-        _keys = Ui.TextBox();
-        _keys.PlaceholderText = T("e.g. ctrl+shift+s");
-        _keys.TextChanged += (_, _) => { if (!_recording) Edit("keys", t => Act(t).Keys = _keys.Text.Trim().ToLowerInvariant()); };
-        _keys.KeyDown += RecordKey;
-        _recordKeys = Ui.Button(T("Record by pressing keys"), width: 260);
-        _recordKeys.Click += (_, _) => ToggleRecord();
-
-        _media = Ui.Combo();
-        foreach (var (_, name) in MediaKeys) _media.Items.Add(name);
-        _media.SelectedIndexChanged += (_, _) => { if (_media.SelectedIndex >= 0) Edit("media", t => Act(t).Key = MediaKeys[_media.SelectedIndex].Key); };
-
-        _path = Ui.TextBox(); _path.PlaceholderText = T("program, file or folder path");
-        _path.TextChanged += (_, _) => Edit("path", t => Act(t).Path = Empty(_path.Text));
-        _args = Ui.TextBox(); _args.PlaceholderText = T("arguments (optional)");
-        _args.TextChanged += (_, _) => Edit("args", t => Act(t).Args = Empty(_args.Text));
-        _pluginAct = Ui.Combo();
-        _pluginAct.SelectedIndexChanged += (_, _) =>
-        {
-            if (_loading || _pluginAct.SelectedItem is not PluginChoice ch) return;
-            Edit("plugin.act", t =>
-            {
-                var sp = Act(t).Plugin ??= new PluginSpec();
-                if (sp.Plugin != ch.Plugin || sp.Item != ch.Item.Id) sp.Args = null;
-                sp.Plugin = ch.Plugin; sp.Item = ch.Item.Id;
-            });
-            if (_canvas.Selected is { } st && VAction(st)?.Plugin is { } sp2) { _loading = true; BuildPluginFields(_pluginActFields, ch.Item, sp2); _loading = false; }
-        };
-        _pluginActFields = Ui.Stack();
-        _url = Ui.TextBox(); _url.PlaceholderText = "https://…";
-        _url.TextChanged += (_, _) => Edit("url", t => Act(t).Url = Empty(_url.Text));
-        _targetPage = Ui.Combo();
-        _targetPage.SelectedIndexChanged += (_, _) =>
-        {
-            if (_targetPage.SelectedIndex >= 0) Edit("target", t => Act(t).Page = _profile.Pages[_targetPage.SelectedIndex].Id, refresh: true);
-        };
-        p.Controls.Add(_actionPanel);
-        p.Controls.Add(_systemHint);
-
-        var actionSet = new HashSet<Control> { _actionCaption, _gesture, _actionType, _actionPanel, _systemHint };
-        var kindSet = new HashSet<Control> { _sliderBox, _liveBox, _mediaBox, _clockBox, _timerBox, _weatherBox, _pluginBox };
-        for (var i = 0; i < 3; i++) _tabPages[i] = Ui.Stack();
-        foreach (var c in p.Controls.Cast<Control>().ToList())
-            (actionSet.Contains(c) ? _tabPages[1] : kindSet.Contains(c) ? _tabPages[2] : _tabPages[0]).Controls.Add(c);
-        _kindEmpty = new Label
-        {
-            Text = T("This tile type has no extra settings."),
-            ForeColor = Ui.Muted, Width = 260, Height = 60, Margin = new Padding(0, 12, 0, 0), Font = Ui.Body,
-        };
-        _tabPages[2].Controls.Add(_kindEmpty);
-
-        var head = new Panel { Dock = DockStyle.Top, Height = 104, BackColor = Ui.Panel, Padding = new Padding(16, 14, 16, 0) };
-        _tileTitle = new Label { Font = Ui.Title, ForeColor = Ui.Ink, AutoSize = false, AutoEllipsis = true, Location = new Point(16, 12), Size = new Size(240, 28) };
-        _tileSub = new Label { Font = Ui.Small, ForeColor = Ui.Muted, AutoSize = false, Location = new Point(17, 40), Size = new Size(240, 18) };
-        var tileMore = ModernButton.Icon(Fx.I.More, T("Tile menu"), size: 30);
-        tileMore.Location = new Point(270, 12);
-        tileMore.Click += (_, _) =>
-        {
-            var m = new ContextMenuStrip { ShowImageMargin = false };
-            m.Items.Add(T("Duplicate   Ctrl+D"), null, (_, _) => Duplicate());
-            m.Items.Add(T("Copy   Ctrl+C"), null, (_, _) => Copy());
-            m.Items.Add(T("Try on this PC"), null, async (_, _) => await TestTile());
-            m.Items.Add(new ToolStripSeparator());
-            m.Items.Add(T("Delete   Del"), null, (_, _) => DeleteTile());
-            m.Show(tileMore, new Point(0, tileMore.Height));
-        };
-        _tabs = new ModernSegmented { Location = new Point(16, 64), Width = 284 };
-        _tabs.Items = new[] { T("Appearance"), T("Action"), T("Settings") };
-        _tabs.SelectedIndex = 0;
-        _tabs.SelectedIndexChanged += (_, _) => ShowTab(_tabs.SelectedIndex);
-        head.Controls.AddRange(new Control[] { _tileTitle, _tileSub, tileMore, _tabs });
-
-        _inspector = new ScrollPanel { Dock = DockStyle.Fill, BackColor = Ui.Panel, Inset = new Padding(16, 4, 0, 16) };
-        _inspector.Content.Controls.AddRange(_tabPages);
-
-        var foot = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 58, BackColor = Ui.Panel, Padding = new Padding(16, 12, 8, 0), WrapContents = false };
-        var test = Ui.Button(T("Try on this PC"), width: 170); ((ModernButton)test).Glyph = Fx.I.Play;
-        test.Click += async (_, _) => await TestTile();
-        var dup = ModernButton.Icon(Fx.I.Copy, T("Duplicate (Ctrl+D)")); dup.Kind = ButtonKind.Secondary; dup.Margin = new Padding(0, 0, 6, 0);
-        dup.Click += (_, _) => Duplicate();
-        var del = ModernButton.Icon(Fx.I.Delete, T("Delete (Del)")); del.Kind = ButtonKind.Danger;
-        del.Click += (_, _) => DeleteTile();
-        test.Margin = new Padding(0, 0, 6, 0);
-        foot.Controls.AddRange(new Control[] { test, dup, del });
-        var footLine = new Panel { Dock = DockStyle.Bottom, Height = 1, BackColor = Ui.Border };
-
-        _props.Controls.Add(_inspector);
-        _props.Controls.Add(head);
-        _props.Controls.Add(footLine);
-        _props.Controls.Add(foot);
-        ShowTab(0);
-
-        _noSelection = new Panel { Dock = DockStyle.Fill, BackColor = Ui.Panel, Padding = new Padding(22, 40, 22, 0) };
-        _noSelection.Controls.Add(new Label
-        {
-            Text = T("Select a tile, or double-click an empty cell to add one.\n\n") +
-                   T("Drag to move a tile, drag its corner to resize."),
-            ForeColor = Ui.Muted, Dock = DockStyle.Top, Height = 140, Font = Ui.Body,
-        });
-        _noSelection.Controls.Add(new Label
-        {
-            Text = Fx.I.Touch, Font = Fx.Icons(34), ForeColor = Ui.Border, Dock = DockStyle.Top, Height = 60, TextAlign = ContentAlignment.MiddleLeft,
-        });
-        right.Controls.Add(_props);
-        right.Controls.Add(_noSelection);
-
-        _canvas = new DeckCanvas { Dock = DockStyle.Fill, Profile = _profile, Device = server.LastDeviceSize, Server = server };
-
-        _liveTimer.Tick += (_, _) =>
-        {
-            var gifs = _page?.Tiles.Any(t => t.Gif?.Path is not null) == true;
-            var sliders = _page?.Tiles.Any(t => t.Kind == "slider") == true;
-            _liveTimer.Interval = _page?.Tiles.Any(t => t.Kind == "weather") == true ? 33 : gifs ? 60 : sliders ? 250 : 1000;
-            if ((gifs || sliders || _page?.Tiles.Any(t => t.IsLive || t.Kind is "media" or "clock" or "weather" or "plugin") == true) && _drag0()) _canvas.Invalidate();
-        };
-        _liveTimer.Start();
-        FormClosed += (_, _) => _liveTimer.Dispose();
-        _canvas.SelectionChanged += ShowSelection;
-        _canvas.BeforeChange += PushUndo;
-        _canvas.Changed += ScheduleSave;
-        _canvas.EmptyCellDoubleClicked += AddTile;
-        _canvas.ContextMenuAt += ShowContextMenu;
-
-        var center = new Panel { Dock = DockStyle.Fill, BackColor = Ui.Bg, Padding = new Padding(22, 16, 22, 12) };
-        var centerHead = new Panel { Dock = DockStyle.Top, Height = 56, BackColor = Ui.Bg };
-        _pageTitle = new Label { Font = new Font("Segoe UI Semibold", 17f), ForeColor = Ui.Ink, AutoSize = true, Location = new Point(0, 0) };
-        _pageSub = new Label { Font = Ui.Small, ForeColor = Ui.Muted, AutoSize = true, Location = new Point(2, 34) };
-        var showOnTablet = Ui.Button(T("Show on tablet")); ((ModernButton)showOnTablet).Glyph = Fx.I.Tablet;
-        showOnTablet.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-        showOnTablet.Click += (_, _) =>
-        {
-            if (_page is null) return;
-            Save();
-            _server.ShowPageOnTablets(_page.Id);
-            SetStatus(T("Tablet switched to “{0}”", _page.Name), Ui.Good);
-        };
-        centerHead.Controls.AddRange(new Control[] { _pageTitle, _pageSub, showOnTablet });
-        centerHead.Resize += (_, _) => showOnTablet.Location = new Point(centerHead.Width - showOnTablet.Width, 6);
-
-        var lib = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 50, BackColor = Ui.Bg, WrapContents = false, Padding = new Padding(0, 6, 0, 0) };
-        var libHead = new Label
-        {
-            Dock = DockStyle.Bottom, Height = 24, ForeColor = Ui.Muted, Font = Ui.Small, TextAlign = ContentAlignment.BottomLeft,
-            Text = T("Add a tile · click to place it in the first empty cell"),
-        };
-        foreach (var (kind, name, glyph) in new[]
-        {
-            ("button", T("Button"), Fx.I.Touch), ("toggle", T("On / off"), Fx.I.ToggleIcon), ("slider", T("Slider"), Fx.I.Sliders),
-            ("graph", T("Graph"), Fx.I.Chart), ("media", T("Media"), Fx.I.Music), ("clock", T("Clock"), Fx.I.Clock),
-            ("timer", T("Counter"), Fx.I.History), ("weather", T("Weather"), Fx.I.Cloud),
-        })
-        {
-            var b = new ModernButton { Text = name, Glyph = glyph, AutoSize = true, Height = 36, Margin = new Padding(0, 0, 6, 0), Padding = new Padding(9, 0, 10, 0), Font = Ui.Small };
-            b.Click += (_, _) => AddTileOfKind(kind);
-            lib.Controls.Add(b);
-        }
-        center.Controls.Add(_canvas);
-        center.Controls.Add(centerHead);
-        center.Controls.Add(libHead);
-        center.Controls.Add(lib);
-        _canvas.BackColor = Ui.Bg;
-
-        var top = new Panel { Dock = DockStyle.Top, Height = 54, BackColor = Ui.Panel, Padding = new Padding(14, 0, 14, 0) };
-        var logo = Fx.Logo(30); logo.Location = new Point(14, 12);
-        var brand = new Label { Text = "MyDeck", Font = new Font("Segoe UI Semibold", 12f), ForeColor = Ui.Ink, AutoSize = true, Location = new Point(52, 15) };
-        _search = (ModernTextBox)Ui.TextBox();
-        _search.Width = 300;
-        _search.PlaceholderText = T("Search tiles or pages · Enter  (Ctrl+K)");
-        _search.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; RunSearch(); } else if (e.KeyCode == Keys.Escape) { _search.Text = ""; _canvas.Focus(); } };
-        var searchHost = new FlowLayoutPanel { Location = new Point(140, 9), Size = new Size(300, 38), BackColor = Ui.Panel, Margin = Padding.Empty, WrapContents = false };
-        _search.Margin = Padding.Empty;
-        searchHost.Controls.Add(_search);
-        _devicePill = new Label { AutoSize = false, Size = new Size(230, 28), Location = new Point(456, 13), Font = Ui.Small, TextAlign = ContentAlignment.MiddleCenter };
-        _devicePill.Paint += PaintDevicePill;
-        var tools = new FlowLayoutPanel { Dock = DockStyle.Right, Width = 470, BackColor = Ui.Panel, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Padding = new Padding(0, 10, 0, 0) };
-        var virt = Ui.Button(T("Virtual deck"), primary: true); ((ModernButton)virt).Glyph = Fx.I.Monitor;
-        virt.Margin = new Padding(10, 0, 0, 0);
-        virt.Click += (_, _) => { Save(); VirtualDeck.Open(_server); };
-        var backupBtn = ModernButton.Icon(Fx.I.Library, T("Backup and sharing"));
-        backupBtn.Click += (_, _) =>
-        {
-            var m = new ContextMenuStrip { ShowImageMargin = false };
-            m.Items.Add(T("Back up…"), null, (_, _) => ExportBackup());
-            m.Items.Add(T("Load a backup or add a package…"), null, (_, _) => ImportBackup());
-            m.Items.Add(T("Share this page…"), null, (_, _) => SharePage());
-            m.Items.Add(new ToolStripSeparator());
-            m.Items.Add(T("Restore an earlier version…"), null, (_, _) => RestoreAuto());
-            m.Show(backupBtn, new Point(0, backupBtn.Height));
-        };
-        var sep1 = new Panel { Width = 1, Height = 22, BackColor = Ui.Border, Margin = new Padding(8, 6, 8, 0) };
-        var sep2 = new Panel { Width = 1, Height = 22, BackColor = Ui.Border, Margin = new Padding(8, 6, 8, 0) };
-        var tabletB = ModernButton.Icon(Fx.I.Tablet, T("Tablet settings")); tabletB.Click += (_, _) => EditTablet();
-        var pluginsB = ModernButton.Icon(Fx.I.Puzzle, T("Plugins")); pluginsB.Click += (_, _) => EditPlugins();
-        var eventsB = ModernButton.Icon(Fx.I.Bolt, T("Variables and events")); eventsB.Click += (_, _) => EditEvents();
-        var looksB = ModernButton.Icon(Fx.I.Palette, T("Appearance and wallpaper (tablet)")); looksB.Click += (_, _) => EditAppearance();
-        var redoB = ModernButton.Icon(Fx.I.Redo, T("Redo (Ctrl+Y)")); redoB.Click += (_, _) => Redo();
-        var undoB = ModernButton.Icon(Fx.I.Undo, T("Undo (Ctrl+Z)")); undoB.Click += (_, _) => Undo();
-        tools.Controls.AddRange(new Control[] { virt, sep1, backupBtn, tabletB, pluginsB, eventsB, looksB, sep2, redoB, undoB });
-        top.Controls.AddRange(new Control[] { logo, brand, searchHost, _devicePill, tools });
-        var topLine = new Panel { Dock = DockStyle.Top, Height = 1, BackColor = Ui.Border };
-
-        var statusBar = new Panel { Dock = DockStyle.Bottom, Height = 32, BackColor = Ui.Panel, Padding = new Padding(16, 0, 16, 0) };
-        _status = new Label { Dock = DockStyle.Fill, ForeColor = Ui.Muted, TextAlign = ContentAlignment.MiddleLeft, Font = Ui.Small };
-        _saveState = new Label { Dock = DockStyle.Right, Width = 200, ForeColor = Ui.Good, TextAlign = ContentAlignment.MiddleRight, Font = Ui.Small, Text = T("Saved") };
-        statusBar.Controls.Add(_status);
-        statusBar.Controls.Add(_saveState);
-        var statusLine = new Panel { Dock = DockStyle.Bottom, Height = 1, BackColor = Ui.Border };
-        var leftLine = new Panel { Dock = DockStyle.Left, Width = 1, BackColor = Ui.Border };
-        var rightLine = new Panel { Dock = DockStyle.Right, Width = 1, BackColor = Ui.Border };
-
-        Controls.Add(center);
-        Controls.Add(rightLine);
-        Controls.Add(right);
-        Controls.Add(leftLine);
-        Controls.Add(left);
-        Controls.Add(statusLine);
-        Controls.Add(statusBar);
-        Controls.Add(topLine);
-        Controls.Add(top);
-        server.ClientsChanged += OnClientsChanged;
-        FormClosed += (_, _) => server.ClientsChanged -= OnClientsChanged;
-
-        _saveTimer.Tick += (_, _) => { _saveTimer.Stop(); Save(); };
-        server.DeviceSizeChanged += OnDeviceSize;
-        FormClosed += (_, _) => server.DeviceSizeChanged -= OnDeviceSize;
-
-        RefreshPages();
-        ShowPage(_profile.Pages.FirstOrDefault(pg => pg.Id == _profile.Start) ?? _profile.Pages[0]);
-        SetStatus(T("Preview {0}×{1} · changes go to the tablet right away", _canvas.Device.Width, _canvas.Device.Height), Ui.Muted);
     }
 
     void OnDeviceSize()
@@ -887,51 +643,68 @@ sealed class EditorForm : DarkForm
         }, refresh: true);
     }
 
-    HashSet<string> PluginLabels() =>
-        _server.Plugins.All.SelectMany(p => p.Data.Concat(p.Actions)).Select(i => i.Name).ToHashSet();
-
-    void FillPluginChoices(ComboBox combo, bool data, PluginSpec? cur)
+    void BuildPluginFields(FlowLayoutPanel host, PluginItem item, PluginSpec spec, bool clear = true, HashSet<string>? skip = null)
     {
-        var was = _loading; _loading = true;
-        combo.Items.Clear();
-        foreach (var pl in _server.Plugins.All.Where(x => x.Enabled || x.Id == cur?.Plugin))
-            foreach (var it in data ? pl.Data : pl.Actions)
-                combo.Items.Add(new PluginChoice(pl.Id, it, $"{pl.Name} · {it.Name}"));
-        var idx = -1;
-        for (var i = 0; i < combo.Items.Count; i++)
-            if (combo.Items[i] is PluginChoice c && c.Plugin == cur?.Plugin && c.Item.Id == cur?.Item) idx = i;
-        combo.SelectedIndex = idx;
-        _loading = was;
-    }
-
-    void BuildPluginFields(FlowLayoutPanel host, PluginItem item, PluginSpec spec)
-    {
-        host.SuspendLayout();
-        host.Controls.Clear();
-        foreach (var f in item.Fields)
+        if (clear) Clear(host);
+        if (_server.Plugins.Find(spec.Plugin) is not { } plugin) return;
+        new PluginFieldBoxes
         {
-            host.Controls.Add(Ui.Caption(f.Name));
-            var box = Ui.TextBox();
-            box.PlaceholderText = f.Hint ?? f.Default ?? "";
-            box.Text = spec.Args?.GetValueOrDefault(f.Id) ?? f.Default ?? "";
-            var fid = f.Id;
-            box.TextChanged += (_, _) => Edit("plugin.f." + fid, _ =>
+            Host = host, Plugins = _server.Plugins, Plugin = plugin, Item = item, Skip = skip, Args = () => spec.Args,
+            Fit = FitBody, Say = SetStatus,
+            KeyChanged = () => { if (_canvas.Selected is { } t) RefreshRows(t); _canvas.Invalidate(); },
+            Set = (fid, value) => Edit("plugin.f." + fid, t =>
             {
                 spec.Args ??= new();
-                spec.Args[fid] = box.Text.Trim();
-            });
-            host.Controls.Add(box);
-        }
-        host.ResumeLayout();
+                spec.Args[fid] = value;
+                // Hal gösteren kartta aynı bilgi (kanal gibi) basınca çalışan işe de lazım.
+                if (ReferenceEquals(spec, t.Plugin) && Jobs.IsPair(t) && _server.Plugins.Find(spec.Plugin)?.Actions.FirstOrDefault(a => a.Id == t.Action!.Plugin!.Item)?.Fields.Any(f => f.Id == fid) == true)
+                    (t.Action!.Plugin!.Args ??= new())[fid] = value;
+            }),
+        }.Build();
     }
 
     void EditPlugins()
     {
-        using var dlg = new PluginsDialog(_server);
+        using var dlg = new PluginsDialog(_server, AddDiscordTiles, AddTried);
         dlg.ShowDialog(this);
         _server.RefreshPlugins();
         if (_canvas.Selected is not null) ShowSelection();
         _canvas.Invalidate();
+    }
+
+    /// <summary>Deneme ekranındaki kartı, denendiği ayarlar ve ölçüyle sayfaya koyar.</summary>
+    string AddTried(Tile t)
+    {
+        if (_page is null) return T("No room on this page");
+        var spot = FreeCellNear(_page, t.W, t.H, Point.Empty);
+        if (spot is null) { (t.W, t.H) = (1, 1); spot = FreeCellNear(_page, 1, 1, Point.Empty); }
+        if (spot is null) return T("No room on this page");
+        PushUndo("tried");
+        (t.Id, t.X, t.Y) = (NewTileId(), spot.Value.X, spot.Value.Y);
+        _page.Tiles.Add(t);
+        ScheduleSave();
+        _canvas.Invalidate();
+        return T("Added to \"{0}\"", _page.Name);
+    }
+
+    string AddDiscordTiles()
+    {
+        if (_page is null) return T("No room on this page");
+        var tiles = DiscordDialog.Tiles(_server.Discord);
+        var added = 0;
+        foreach (var t in tiles)
+        {
+            var spot = FreeCellNear(_page, t.W, t.H, Point.Empty);
+            if (spot is null && t.W > 1) { t.W = 1; spot = FreeCellNear(_page, 1, 1, Point.Empty); }
+            if (spot is null) break;
+            if (added == 0) PushUndo("discord");
+            (t.Id, t.X, t.Y) = (NewTileId(), spot.Value.X, spot.Value.Y);
+            _page.Tiles.Add(t);
+            added++;
+        }
+        if (added > 0) { ScheduleSave(); _canvas.Invalidate(); }
+        return added == tiles.Count ? T("Added {0} tiles to \"{1}\".", added, _page.Name)
+            : T("Added {0} of {1} tiles, the page is full.", added, tiles.Count);
     }
 
     void ExportBackup()
@@ -1019,29 +792,6 @@ sealed class EditorForm : DarkForm
         SetStatus(T("{0} events on · {1} variables", dlg.Events.Count(e => e.Enabled), dlg.Vars.Count), Ui.Good);
     }
 
-    void EditComplexAction()
-    {
-        if (_canvas.Selected is not { } t || VAction(t) is not { } a) return;
-        TileAction? result = null;
-        if (a.Type == "multi")
-        {
-            using var dlg = new StepsDialog(T("Several actions"), a.Steps, _server, _profile);
-            if (dlg.ShowDialog(this) == DialogResult.OK) result = new TileAction { Type = "multi", Steps = dlg.Result };
-        }
-        else
-        {
-            using var dlg = new StepDialog(a, _server, _profile);
-            if (dlg.ShowDialog(this) == DialogResult.OK) result = dlg.Result;
-        }
-        if (result is null) return;
-        Edit("complex", x => SetVAction(x, result));
-        _loading = true;
-        var ty = result.Type;
-        _actionType.SelectedIndex = Math.Max(0, Array.FindIndex(ActionTypes, x => x.Type == ty));
-        BuildActionPanel(t);
-        _loading = false;
-    }
-
     void PickPageApp(Control anchor) => AppPicker.Show(anchor, AddPageApp);
 
     void SharePage()
@@ -1065,31 +815,16 @@ sealed class EditorForm : DarkForm
         finally { Cursor = Cursors.Default; }
     }
 
-    void ShowTab(int i)
-    {
-        for (var k = 0; k < 3; k++) _tabPages[k].Visible = k == i;
-        _inspector.ScrollTo(0);
-    }
-
-    void UpdateTileHeader(Tile t)
-    {
-        var kind = Kinds.FirstOrDefault(k => k.Kind == (t.Kind ?? "button")).Name ?? T("Button");
-        _tileTitle.Text = string.IsNullOrWhiteSpace(t.Label) ? kind : t.Label;
-        _tileSub.Text = $"{kind} · {t.W} × {t.H}";
-        var hasKindSettings = t.Kind is "slider" or "media" or "clock" or "timer" or "weather" or "plugin" || t.IsLive;
-        _kindEmpty.Visible = !hasKindSettings;
-        _tabs.SetMark(2, hasKindSettings);
-        _tabs.SetMark(1, t.Action is not null || t.Hold is not null || t.Double is not null || t.On?.Action is not null);
-    }
-
     void UpdatePageHeader()
     {
         if (_page is null) return;
         _pageTitle.Text = string.IsNullOrWhiteSpace(_page.Name) ? _page.Id : _page.Name;
-        var dev = _server.LastDeviceSize;
-        var shape = _page.Shape == "square" ? T("square tiles") : T("fill");
-        _pageSub.Text = T("{0} tiles  ·  {1} × {2}  ·  {3}  ·  full screen {4} × {5}", _page.Tiles.Count, _page.Cols, _page.Rows, shape, dev.Width, dev.Height) +
-                        (_page.Folder ? T("  ·  folder") : _page.Id == _profile.Start ? T("  ·  start page") : "");
+        _pageSub.Text = T("{0} tiles, {1} × {2}", _page.Tiles.Count, _page.Cols, _page.Rows) +
+                        (_page.Folder ? T(", folder") : _page.Id == _profile.Start ? T(", start page") : "");
+        var missing = _page.Tiles.Count(t => t != _newTile && Jobs.Missing(t, _profile, _server) is not null);
+        _pageWarn.Visible = missing > 0;
+        _pageWarn.Text = missing == 1 ? T("1 tile's job is incomplete, it has a mark on it") : T("{0} tiles' jobs are incomplete, they have a mark on them", missing);
+        _pageWarn.Location = new Point(_pageSub.Left + _pageSub.PreferredWidth + 8, _pageSub.Top);
     }
 
     void OnClientsChanged()
@@ -1159,19 +894,6 @@ sealed class EditorForm : DarkForm
         _page.Apps.Add(name);
         RefreshAppChips();
         ScheduleSave();
-    }
-
-    void AddTileOfKind(string kind)
-    {
-        if (_page is null) return;
-        if (FreeCellNear(_page, 1, 1, Point.Empty) is not { } cell) { SetStatus(T("No empty cell on this page. Make the grid bigger or delete a tile"), Ui.Muted); return; }
-        AddTile(cell);
-        if (kind != "button")
-        {
-            var idx = Array.FindIndex(Kinds, k => k.Kind == kind);
-            if (idx >= 0) _kind.SelectedIndex = idx;
-        }
-        _tabs.SelectedIndex = 0;
     }
 
     void RunSearch()
@@ -1288,7 +1010,10 @@ sealed class EditorForm : DarkForm
         cb.SelectedIndex = 0;
     }
 
-    void ApplyPreset(Tile t, Preset pr)
+    /// <summary>Hazır grafik ayarlarından birini karta yazar.</summary>
+    public static void UsePreset(Tile t, int index) => ApplyPreset(t, Presets[index]);
+
+    static void ApplyPreset(Tile t, Preset pr)
     {
         var l = L(t);
         l.Metric = pr.Metric;
@@ -1322,52 +1047,6 @@ sealed class EditorForm : DarkForm
         if (dlg.ShowDialog(this) == DialogResult.OK) Edit("live.color2", x => L(x).Color2 = Ui.Hex(dlg.Color), refresh: true);
     }
 
-    TileAction Act(Tile t)
-    {
-        var a = VAction(t);
-        if (a is null) { a = new TileAction(); SetVAction(t, a); }
-        return a;
-    }
-
-    TileAction? VAction(Tile t) => _gestureKey switch
-    {
-        "hold" => t.Hold,
-        "double" => t.Double,
-        _ => _editOn ? t.On?.Action : t.Action,
-    };
-
-    void SetVAction(Tile t, TileAction? a)
-    {
-        switch (_gestureKey)
-        {
-            case "hold": t.Hold = a; break;
-            case "double": t.Double = a; break;
-            default: if (_editOn) (t.On ??= new TileVariant()).Action = a; else t.Action = a; break;
-        }
-    }
-
-    string? Get(Tile t, string field) => field switch
-    {
-        "label" => _editOn ? t.On?.Label : t.Label,
-        "sub" => _editOn ? t.On?.Sub : t.Sub,
-        "icon" => _editOn ? t.On?.Icon : t.Icon,
-        "color" => _editOn ? t.On?.Color : t.Color,
-        _ => null,
-    };
-
-    void Set(Tile t, string field, string? value)
-    {
-        if (_editOn)
-        {
-            var o = t.On ??= new TileVariant();
-            switch (field) { case "label": o.Label = value; break; case "sub": o.Sub = value; break; case "icon": o.Icon = value; break; case "color": o.Color = value; break; }
-        }
-        else
-        {
-            switch (field) { case "label": t.Label = value; break; case "sub": t.Sub = value; break; case "icon": t.Icon = value; break; case "color": t.Color = value; break; }
-        }
-    }
-
     sealed record TargetItem(string Target, string Name)
     {
         public override string ToString() => Name;
@@ -1395,180 +1074,6 @@ sealed class EditorForm : DarkForm
         _loading = was;
     }
 
-    void ChangeKind()
-    {
-        if (_loading || _canvas.Selected is not { } t || _kind.SelectedIndex < 0) return;
-        var kind = Kinds[_kind.SelectedIndex].Kind;
-        if ((t.Kind ?? "button") == kind) return;
-        PushUndo("kind");
-        t.Kind = kind == "button" ? null : kind;
-        if (kind == "toggle")
-        {
-            t.Source ??= "local";
-            if (t.Source == "plugin" && t.Plugin is null) t.Source = "local";
-            t.On ??= new TileVariant { Color = "#FF3D5A" };
-        }
-        if (kind == "slider")
-        {
-            t.Target ??= "master";
-            t.Action = null;
-            if (IsDefaultLabel(t.Label, "New tile", "Yeni kart")) t.Label = T("Main volume");
-
-            if (t.W == 1 && t.H == 1 && _page is not null)
-            {
-                if (_canvas.Fits(_page, new Rectangle(t.X, t.Y, 1, 2), t)) t.H = 2;
-                else if (_canvas.Fits(_page, new Rectangle(t.X, t.Y, 2, 1), t)) t.W = 2;
-            }
-        }
-        if (kind == "media")
-        {
-            t.Action = null; t.Icon = null; t.Source = null; t.On = null; t.Target = null; t.Live = null;
-            t.Media ??= new MediaSpec();
-            if (t.Label == T("New tile")) t.Label = null;
-            if (_page is not null && t.W * t.H == 1)
-                foreach (var (w, h) in new[] { (4, 2), (3, 2), (2, 2), (2, 1) })
-                    if (_canvas.Fits(_page, new Rectangle(t.X, t.Y, w, h), t)) { t.W = w; t.H = h; break; }
-        }
-        else t.Media = null;
-        if (kind is "clock" or "timer" or "weather")
-        {
-            t.Action = null; t.Icon = null; t.Source = null; t.On = null; t.Target = null; t.Live = null; t.Gif = null;
-            if (t.Label == T("New tile")) t.Label = kind == "timer" ? T("Timer") : null;
-            if (kind == "clock") t.Clock ??= new ClockSpec();
-            if (kind == "timer") t.Timer ??= new TimerSpec();
-            if (kind == "weather") t.Weather ??= new WeatherSpec();
-            var sizes = kind switch
-            {
-                "clock" => new[] { (2, 1) },
-                "weather" => new[] { (2, 2) },
-                _ => Array.Empty<(int, int)>(),
-            };
-            if (_page is not null && t.W * t.H == 1)
-                foreach (var (w, h) in sizes)
-                    if (_canvas.Fits(_page, new Rectangle(t.X, t.Y, w, h), t)) { t.W = w; t.H = h; break; }
-        }
-        if (kind == "plugin")
-        {
-            t.Action = null; t.Icon = null; t.Source = null; t.On = null; t.Target = null; t.Live = null; t.Gif = null;
-            if (t.Plugin is null)
-            {
-                var first = _server.Plugins.All.Where(x => x.Enabled).SelectMany(x => x.Data.Select(i => (x, i))).FirstOrDefault();
-                t.Plugin = new PluginSpec { Plugin = first.x?.Id, Item = first.i?.Id };
-                if (first.i is not null && IsDefaultLabel(t.Label, "New tile", "Yeni kart")) t.Label = first.i.Name;
-            }
-        }
-        else if (!t.UsesPluginData) t.Plugin = null;
-        if (kind != "clock") t.Clock = null;
-        if (kind != "timer") t.Timer = null;
-        if (kind != "weather") t.Weather = null;
-        if (t.IsLive)
-        {
-            t.Action = null; t.Icon = null; t.Source = null; t.On = null; t.Target = null;
-            var l = L(t);
-            if (t.Label == T("New tile")) t.Label = null;
-            switch (kind)
-            {
-                case "graph":
-                    if (l.Metric is null) ApplyPreset(t, Presets[0]);
-                    break;
-                case "ring":
-                    if (l.Metric is null or "cpu" or "uptime") l.Metric = "ram.used";
-                    break;
-                case "gauge":
-                    if (l.Metric is null or "uptime") l.Metric = "gpu.temp";
-                    break;
-            }
-
-            var sizes = kind switch
-            {
-                "graph" or "net" => new[] { (3, 2), (2, 2), (2, 1) },
-                "procs" => new[] { (2, 1) },
-                _ => Array.Empty<(int, int)>(),
-            };
-            if (_page is not null && t.W * t.H == 1)
-                foreach (var (w, h) in sizes)
-                    if (_canvas.Fits(_page, new Rectangle(t.X, t.Y, w, h), t)) { t.W = w; t.H = h; break; }
-        }
-        else t.Live = null;
-        _editOn = false;
-        ShowSelection();
-        _canvas.Invalidate();
-        ScheduleSave();
-    }
-
-    PluginSpec FirstPluginData()
-    {
-        var first = _server.Plugins.All.Where(x => x.Enabled).SelectMany(x => x.Data.Select(i => (x, i))).FirstOrDefault();
-        return new PluginSpec { Plugin = first.x?.Id, Item = first.i?.Id };
-    }
-
-    void FillPluginData(Tile t)
-    {
-        if (!t.UsesPluginData) return;
-        var was = _loading;
-        _loading = true;
-        FillPluginChoices(_pluginData, data: true, t.Plugin);
-        if (_pluginData.SelectedItem is PluginChoice ch && t.Plugin is not null) BuildPluginFields(_pluginFields, ch.Item, t.Plugin);
-        else _pluginFields.Controls.Clear();
-        _loading = was;
-    }
-
-    void SetEditOn(bool on)
-    {
-        _editOn = on;
-        if (_canvas.Selected is { } t) ShowSelection();
-        _canvas.PreviewOn = on ? _canvas.Selected?.Id : null;
-        _canvas.Invalidate();
-    }
-
-    void ApplyKindVisibility(Tile t)
-    {
-        var kind = t.Kind ?? "button";
-        var system = kind == "toggle" && t.Source is "mute" or "micmute"
-            ;
-        _systemHint.Text = T("Pressing it changes the setting in Windows. If you change it elsewhere, the tablet updates too.");
-        _systemHint.Height = 46;
-        var widget = kind is "clock" or "timer" or "weather" or "plugin";
-        _pluginBox.Visible = t.UsesPluginData;
-        _clockBox.Visible = kind == "clock";
-        _timerBox.Visible = kind == "timer";
-        _timerLength.Visible = kind == "timer" && t.Timer?.Mode != "stopwatch";
-        _weatherBox.Visible = kind == "weather";
-        _toggleBox.Visible = kind == "toggle";
-        _sliderBox.Visible = kind == "slider";
-        var live = t.IsLive;
-        _liveBox.Visible = live;
-        _mediaBox.Visible = kind == "media";
-        _gifBox.Visible = kind is "button" or "toggle";
-        if (widget) live = true;
-        _gifClear.Visible = _gifFill.Visible = _gifPlay.Visible = t.Gif?.Path is not null;
-        _gifPick.Text = t.Gif?.Path is { } gp ? Path.GetFileName(gp) : T("Choose GIF…");
-        if (kind == "media") live = true;
-        if (live && !widget)
-        {
-            _presetRow.Visible = kind == "graph";
-            _metricRow.Visible = kind is "graph" or "ring" or "gauge";
-            _metric2Row.Visible = _infoRow.Visible = kind == "graph";
-            _styleRow.Visible = kind is "graph" or "net";
-            _colorModeRow.Visible = kind is not "net";
-            _color2Row.Visible = kind == "net" || (kind == "graph" && t.Live?.Metric2 is not null);
-        }
-        _iconButton.Visible = kind != "slider" && !live;
-        var gestures = kind is "button" or "toggle";
-        var tapOnly = _gestureKey == "tap";
-        _gesture.Visible = gestures;
-        _actionCaption.Visible = gestures || (kind != "slider" && !live);
-        _actionType.Visible = _actionPanel.Visible = kind != "slider" && !live && (!system || !tapOnly);
-        _systemHint.Visible = system && tapOnly;
-        _actionCaption.Text = !tapOnly ? T("What this gesture does")
-            : kind == "toggle" ? (_editOn ? T("When pressed while on") : T("When pressed while off")) : T("When pressed");
-        _offTab.BackColor = !_editOn ? Ui.Cyan : Ui.Card;
-        _offTab.ForeColor = !_editOn ? Color.Black : Ui.Ink;
-        _onTab.BackColor = _editOn ? Ui.Accent : Ui.Card;
-        _onTab.ForeColor = _editOn ? Color.White : Ui.Ink;
-        if (kind == "slider") FillSliderTargets(t);
-    }
-
     void SetStatus(string text, Color color)
     {
         _status.Text = text;
@@ -1582,9 +1087,6 @@ sealed class EditorForm : DarkForm
         _pages.RefreshItems();
         if (sel is not null) _pages.SetSilently(_profile.Pages.IndexOf(sel));
         _loading = false;
-
-        _targetPage.Items.Clear();
-        foreach (var pg in _profile.Pages) _targetPage.Items.Add($"{(pg.Folder ? T("Folder") : T("Page"))} · {pg.Name}");
     }
 
     void ShowPage(Page pg)
@@ -1689,6 +1191,7 @@ sealed class EditorForm : DarkForm
         {
             if (t.Action?.Type is "page" or "folder" && t.Action.Page == id) t.Action = null;
             if (t.On?.Action?.Type is "page" or "folder" && t.On.Action.Page == id) t.On.Action = null;
+            foreach (var b in t.Plugin?.Buttons ?? new()) if (b.Action?.Page == id) b.Action.Page = null;
         }
         if (_profile.Start == id) _profile.Start = _profile.Pages.First(p => !p.Folder).Id;
         _page = null;
@@ -1698,18 +1201,6 @@ sealed class EditorForm : DarkForm
     }
 
     string NewTileId() => $"{_page!.Id}-{Guid.NewGuid().ToString("N")[..6]}";
-
-    void AddTile(Point cell)
-    {
-        if (_page is null) return;
-        PushUndo("addTile");
-        var t = new Tile { Id = NewTileId(), X = cell.X, Y = cell.Y, Label = T("New tile"), Icon = "glyph:E710" };
-        _page.Tiles.Add(t);
-        _canvas.Selected = t;
-        ScheduleSave();
-        _label.Focus();
-        _label.SelectAll();
-    }
 
     Point? FreeCellNear(Page pg, int w, int h, Point from)
     {
@@ -1769,20 +1260,6 @@ sealed class EditorForm : DarkForm
         ScheduleSave();
     }
 
-    async Task TestTile()
-    {
-        if ((_canvas.Selected is { } sel ? VAction(sel) : null) is not { } a) { SetStatus(T("This tile has no action for this gesture"), Ui.Muted); return; }
-        if (a.Type is "page" or "folder" or "back") { SetStatus(T("Navigation tiles only work on the tablet"), Ui.Muted); return; }
-        try
-        {
-            SetStatus(T("Runs in 3 seconds, switch to the target window…"), Ui.Cyan);
-            await Task.Delay(3000);
-            await Actions.RunAsync(a);
-            SetStatus(T("Done"), Ui.Good);
-        }
-        catch (Exception ex) { SetStatus(T("Couldn't run: {0}", ex.Message), Ui.Accent); }
-    }
-
     void ShowContextMenu(Point screen, Point cell)
     {
         var m = new ContextMenuStrip { BackColor = Ui.Card, ForeColor = Ui.Ink, ShowImageMargin = false };
@@ -1798,250 +1275,7 @@ sealed class EditorForm : DarkForm
         m.Show(_canvas, screen);
     }
 
-    void ShowSelection()
-    {
-        var t = _canvas.Selected;
-        _props.Visible = t is not null;
-        _noSelection.Visible = t is null;
-        if (t is null) return;
-        _loading = true;
-        if (t.Kind != "toggle" || t.Id != _shownTileId) _editOn = false;
-        if (t.Id != _shownTileId) _gestureKey = "tap";
-        _gesture.SetMark(0, (t.Kind == "toggle" ? t.Action ?? t.On?.Action : t.Action) is not null);
-        _gesture.SetMark(1, t.Hold is not null);
-        _gesture.SetMark(2, t.Double is not null);
-        _gesture.SetSilently(_gestureKey switch { "hold" => 1, "double" => 2, _ => 0 });
-        _shownTileId = t.Id;
-        _kind.SelectedIndex = Math.Max(0, Array.FindIndex(Kinds, k => k.Kind == (t.Kind ?? "button")));
-        _source.SelectedIndex = Math.Max(0, Array.FindIndex(Sources, k => k.Source == (t.Source ?? "local")));
-        _label.Text = Get(t, "label") ?? "";
-        _sub.Text = Get(t, "sub") ?? "";
-        _label.PlaceholderText = _editOn ? (t.Label ?? "") + T("  (same as the off state)") : "";
-        _sub.PlaceholderText = _editOn ? (t.Sub ?? "") + T("  (same as the off state)") : "";
-        UpdateLookButtons(t);
-        var type = VAction(t)?.Type ?? "";
-        _actionType.SelectedIndex = Math.Max(0, Array.FindIndex(ActionTypes, a => a.Type == type));
-        BuildActionPanel(t);
-        if (t.IsLive) FillLive(t);
-        _gifFill.SelectedIndex = Math.Max(0, Array.FindIndex(GifFills, x => x.Key == (t.Gif?.Fill ?? "bg")));
-        _gifPlay.SelectedIndex = Math.Max(0, Array.FindIndex(GifPlays, x => x.Key == (t.Gif?.Play ?? "always")));
-        if (t.Kind == "media")
-        {
-            FillMediaApps(t);
-            _mediaTint.Checked = t.Media?.FollowArt ?? true;
-            _mediaControls.Checked = t.Media?.Controls ?? true;
-            _mediaTimes.Checked = t.Media?.Times ?? true;
-        }
-        if (t.Kind == "clock")
-        {
-            _clockStyle.SelectedIndex = Math.Max(0, Array.FindIndex(ClockStyles, x => x.Key == (t.Clock?.Style ?? "digital")));
-            _clockZone.SelectedIndex = Math.Max(0, Array.FindIndex(Zones, z => z.Zone == (t.Clock?.Zone ?? "")));
-            _clockSec.Checked = t.Clock?.Seconds ?? true;
-            _clockDate.Checked = t.Clock?.Date ?? true;
-        }
-        if (t.Kind == "timer")
-        {
-            _timerMode.SelectedIndex = t.Timer?.Mode == "stopwatch" ? 1 : 0;
-            var sec = t.Timer?.Seconds ?? 300;
-            _timerMin.Value = Math.Min(1440, sec / 60); _timerSec.Value = sec % 60;
-            _timerPreset.SelectedIndex = 0;
-        }
-        FillPluginData(t);
-        if (t.Kind == "weather") _city.ShowSaved();
-        if (t.Kind == "weather")
-            _weatherView.SelectedIndex = Math.Max(0, Array.FindIndex(WeatherViews, x => x.Key == (t.Weather?.View ?? (t.W >= 2 && t.H >= 2 ? "hours" : "now"))));
-        ApplyKindVisibility(t);
-        _loading = false;
-        _canvas.PreviewOn = _editOn ? t.Id : null;
-        UpdateTileHeader(t);
-    }
-
-    void UpdateLookButtons(Tile t)
-    {
-        var icon = Get(t, "icon") ?? t.Icon;
-        var color = Get(t, "color") ?? (_editOn ? t.Color : null);
-        var png = IconRenderer.Render(icon, 24, color ?? t.IconColor ?? _profile.Theme.Text);
-        _iconButton.Image?.Dispose();
-        _iconButton.Image = png is null ? null : Image.FromStream(new MemoryStream(png));
-        _iconButton.Text = png is null ? T("Choose icon…") : T("Change");
-        var c = Ui.ParseColor(Get(t, "color"));
-        _colorButton.BackColor = c ?? Ui.Card;
-        _colorButton.ForeColor = c is { } cc && cc.GetBrightness() > 0.6f ? Color.Black : Ui.Ink;
-        _colorButton.Text = c is null ? T("Color") : Ui.Hex(c.Value);
-    }
-
-    void Edit(string key, Action<Tile> change, bool refresh = false)
-    {
-        if (_loading || _canvas.Selected is not { } t) return;
-        PushUndo(key);
-        change(t);
-        if (refresh)
-        {
-            UpdateLookButtons(t);
-            if (t.IsLive) { _loading = true; FillLive(t); _loading = false; }
-            ApplyKindVisibility(t);
-        }
-        _canvas.Invalidate();
-        UpdateTileHeader(t);
-        ScheduleSave();
-    }
-
-    void PickIcon()
-    {
-        if (_canvas.Selected is not { } t) return;
-        using var dlg = new IconPicker(Get(t, "icon"), Get(t, "color") ?? t.Color ?? _profile.Theme.Text);
-        if (dlg.ShowDialog(this) == DialogResult.OK && dlg.Result is { } icon)
-            Edit("icon", x => Set(x, "icon", icon.Length == 0 ? null : icon), refresh: true);
-    }
-
-    void PickColor()
-    {
-        if (_canvas.Selected is not { } t) return;
-        using var dlg = new ColorDialog { FullOpen = true, Color = Ui.ParseColor(Get(t, "color")) ?? Ui.Accent, CustomColors = new[]
-        {
-            0x5A3DFF, 0xF0C83C, 0x80DE4A, 0x00B0FF, 0xFF4DA6, 0xFFFFFF, 0x80604C,
-        } };
-        if (dlg.ShowDialog(this) == DialogResult.OK) Edit("color", x => Set(x, "color", Ui.Hex(dlg.Color)), refresh: true);
-    }
-
-    void ChangeActionType()
-    {
-        if (_loading || _canvas.Selected is not { } t) return;
-        var type = ActionTypes[Math.Max(0, _actionType.SelectedIndex)].Type;
-        if ((VAction(t)?.Type ?? "") == type) return;
-        PushUndo("actionType");
-        var na = type.Length == 0 ? null : new TileAction { Type = type };
-        SetVAction(t, na);
-        if (type == "media") na!.Key = "playpause";
-        if (type is "multi" or "setvar" or "if" or "text" or "obs" or "ha") { na = ActionText.NewStep(type); SetVAction(t, na); }
-        if (type == "plugin")
-        {
-            var first = _server.Plugins.All.Where(x => x.Enabled).SelectMany(x => x.Actions.Select(i => (x, i))).FirstOrDefault();
-            if (first.i is not null) na!.Plugin = new PluginSpec { Plugin = first.x.Id, Item = first.i.Id };
-        }
-        if (type is "page" or "folder")
-        {
-            var target = _profile.Pages.FirstOrDefault(p => p != _page && p.Folder == (type == "folder")) ?? _profile.Pages.FirstOrDefault(p => p != _page);
-            na!.Page = target?.Id;
-            if (target is null) SetVAction(t, null);
-        }
-        _loading = true;
-        BuildActionPanel(t);
-        _loading = false;
-        _canvas.Invalidate();
-        ScheduleSave();
-    }
-
-    void BuildActionPanel(Tile t)
-    {
-        _actionPanel.SuspendLayout();
-        _actionPanel.Controls.Clear();
-        var a = VAction(t);
-        switch (a?.Type)
-        {
-            case "keys":
-                _keys.Text = a.Keys ?? "";
-                _actionPanel.Controls.Add(_keys);
-                _actionPanel.Controls.Add(_recordKeys);
-                _actionPanel.Controls.Add(Hint(T("Join keys with +: ctrl, shift, alt, win, a–z, 0–9, f1–f24, enter, esc, tab, space, arrows…")));
-                break;
-            case "media":
-                _media.SelectedIndex = Math.Max(0, Array.FindIndex(MediaKeys, m => m.Key == a.Key));
-                _actionPanel.Controls.Add(_media);
-                break;
-            case "run":
-                _path.Text = a.Path ?? "";
-                _args.Text = a.Args ?? "";
-                var browse = Ui.Button(T("Browse…"), width: 260);
-                browse.Click += (_, _) => BrowseProgram();
-                _actionPanel.Controls.AddRange(new Control[] { _path, browse, _args });
-                break;
-            case "url":
-                _url.Text = a.Url ?? "";
-                _actionPanel.Controls.Add(_url);
-                break;
-            case "page" or "folder":
-                _targetPage.SelectedIndex = _profile.Pages.FindIndex(p => p.Id == a.Page);
-                _actionPanel.Controls.Add(_targetPage);
-                break;
-            case "lock":
-                _actionPanel.Controls.Add(Hint(T("Locks Windows (Win + L).")));
-                break;
-            case "back":
-                _actionPanel.Controls.Add(Hint(T("Goes back to the previous page from a folder.")));
-                break;
-            case "plugin":
-                FillPluginChoices(_pluginAct, data: false, a.Plugin);
-                _actionPanel.Controls.Add(_pluginAct);
-                _actionPanel.Controls.Add(_pluginActFields);
-                if (_pluginAct.SelectedItem is PluginChoice pc && a.Plugin is not null) BuildPluginFields(_pluginActFields, pc.Item, a.Plugin);
-                else _pluginActFields.Controls.Clear();
-                if (_pluginAct.Items.Count == 0) _actionPanel.Controls.Add(Hint(T("No plugin with actions is turned on.")));
-                else if (_pluginAct.SelectedItem is PluginChoice pd && pd.Item.Description is { Length: > 0 } desc) _actionPanel.Controls.Add(Hint(desc));
-                break;
-            case "multi" or "setvar" or "if" or "text" or "obs" or "ha":
-                var summary = new Label
-                {
-                    Text = ActionText.Describe(a, _profile), ForeColor = Ui.Ink, Width = 260, Height = 40,
-                    Margin = new Padding(0, 2, 0, 4), AutoEllipsis = true,
-                };
-                var editBtn = Ui.Button(a.Type == "multi" ? T("Edit steps ({0})…", a.Steps?.Count ?? 0) : T("Edit…"), width: 260);
-                editBtn.Click += (_, _) => EditComplexAction();
-                _actionPanel.Controls.AddRange(new Control[] { summary, editBtn });
-                _actionPanel.Controls.Add(Hint(a.Type switch
-                {
-                    "multi" => T("Steps run in order. You can add waits, conditions and variables."),
-                    "setvar" => T("Show the variable on a tile as {name}, or use it in conditions and events."),
-                    "text" => T("Types the text into the window in front. {date}, {time} and your variables are filled in."),
-                    "obs" => Obs.Connected ? T("OBS is connected.") : T("OBS isn't connected. Set it up in Settings."),
-                    "ha" => HomeAssistant.Configured ? T("Calls a Home Assistant service.") : T("Home Assistant isn't set up. Set it up in Settings."),
-                    _ => T("If the condition holds, the “If true” steps run; otherwise the “Otherwise” steps."),
-                }));
-                break;
-        }
-        _actionPanel.ResumeLayout();
-    }
-
     static Label Hint(string text) => new() { Text = text, ForeColor = Ui.Muted, AutoSize = true, MaximumSize = new Size(262, 0), Margin = new Padding(0, 4, 0, 6), Font = Ui.Small };
-
-    void BrowseProgram()
-    {
-        using var dlg = new OpenFileDialog { Title = T("Program or file to open"), Filter = T("Programs|*.exe;*.lnk;*.bat;*.cmd|All files|*.*") };
-        if (dlg.ShowDialog(this) != DialogResult.OK || _canvas.Selected is not { } t) return;
-        _path.Text = dlg.FileName;
-
-        if (Get(t, "icon") is null or "glyph:E710") Edit("icon", x => Set(x, "icon", dlg.FileName), refresh: true);
-        if (IsDefaultLabel(Get(t, "label"), "New tile", "Yeni kart")) _label.Text = Path.GetFileNameWithoutExtension(dlg.FileName);
-    }
-
-    void ToggleRecord()
-    {
-        _recording = !_recording;
-        _recordKeys.Text = _recording ? T("Recording… press the key combination") : T("Record by pressing keys");
-        _recordKeys.BackColor = _recording ? Ui.Accent : Ui.Card;
-        if (_recording) _keys.Focus();
-    }
-
-    void RecordKey(object? sender, KeyEventArgs e)
-    {
-        if (!_recording) return;
-        e.SuppressKeyPress = true;
-        e.Handled = true;
-        var name = KeyName(e.KeyCode);
-        if (name is null) return;
-        var parts = new List<string>();
-        if (e.Control) parts.Add("ctrl");
-        if (e.Shift) parts.Add("shift");
-        if (e.Alt) parts.Add("alt");
-        if ((GetKeyState(0x5B) & 0x8000) != 0 || (GetKeyState(0x5C) & 0x8000) != 0) parts.Add("win");
-        parts.Add(name);
-        var chord = string.Join("+", parts);
-        _keys.Text = chord;
-        _recording = false;
-        _recordKeys.Text = T("Record by pressing keys");
-        _recordKeys.BackColor = Ui.Card;
-        Edit("keys", t => Act(t).Keys = chord);
-    }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     static extern short GetKeyState(int key);
@@ -2076,6 +1310,11 @@ sealed class EditorForm : DarkForm
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
         if (_recording) return base.ProcessCmdKey(ref msg, keyData);
+        if (_jobs.Visible)
+        {
+            if (keyData == Keys.Escape) { CancelJobs(); return true; }
+            if (keyData is not (Keys.Control | Keys.Z) and not (Keys.Control | Keys.Y) and not (Keys.Control | Keys.S)) return base.ProcessCmdKey(ref msg, keyData);
+        }
         var typing = ActiveControl is TextBox or ModernStepper or ComboBox || FindFocused(this) is TextBox or ComboBox;
         switch (keyData)
         {
@@ -2105,6 +1344,7 @@ sealed class EditorForm : DarkForm
 
     void PushUndo(string key)
     {
+        if (_newTile is not null) CancelJobs();
         var now = DateTime.Now;
         if (key == _lastUndoKey && (now - _lastUndoAt).TotalMilliseconds < 1500) { _lastUndoAt = now; return; }
         _lastUndoKey = key;
@@ -2130,6 +1370,7 @@ sealed class EditorForm : DarkForm
 
     void Undo()
     {
+        if (_jobs.Visible) CancelJobs();
         if (_undo.Count == 0) { SetStatus(T("Nothing to undo"), Ui.Muted); return; }
         _redo.Push(JsonSerializer.Serialize(_profile, Profile.Json));
         Restore(_undo.Pop());
@@ -2138,6 +1379,7 @@ sealed class EditorForm : DarkForm
 
     void Redo()
     {
+        if (_jobs.Visible) CancelJobs();
         if (_redo.Count == 0) return;
         _undo.Push(JsonSerializer.Serialize(_profile, Profile.Json));
         Restore(_redo.Pop());
@@ -2159,6 +1401,7 @@ sealed class EditorForm : DarkForm
         try
         {
             var copy = JsonSerializer.Deserialize<Profile>(JsonSerializer.Serialize(_profile, Profile.Json), Profile.Json)!;
+            if (_newTile is { } half) foreach (var pg in copy.Pages) pg.Tiles.RemoveAll(t => t.Id == half.Id);
             copy.Validate();
             copy.Save(_server.ProfilePath);
             SetStatus(T("Saved {0:HH:mm:ss} · sent to the tablet", DateTime.Now), Ui.Good);
@@ -2171,6 +1414,7 @@ sealed class EditorForm : DarkForm
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        if (_newTile is not null) CancelJobs();
         if (_saveTimer.Enabled) { _saveTimer.Stop(); Save(); }
         base.OnFormClosing(e);
     }

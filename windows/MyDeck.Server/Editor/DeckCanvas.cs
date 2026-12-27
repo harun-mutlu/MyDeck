@@ -37,12 +37,34 @@ sealed class DeckCanvas : Control
     public Func<Tile, bool>? IsOn { get; set; }
 
     public event Action<Tile, string>? Pressed;
+    /// <summary>Kartın içindeki bir düğmeye ya da satıra basıldı.</summary>
+    public event Action<Tile, CardZone>? ZonePressed;
+
+    readonly Dictionary<string, List<CardZone>> _zones = new();
+    (Tile Tile, CardZone Zone)? _zoneDown;
+
+    CardZone? ZoneAt(Tile? t, PointF d) => t is { Kind: "plugin" } && _zones.TryGetValue(t.Id, out var l) ? l.LastOrDefault(z => z.Area.Contains(d)) : null;
 
     public event Action? SelectionChanged;
 
     public event Action<string>? BeforeChange;
     public event Action? Changed;
-    public event Action<Point>? EmptyCellDoubleClicked;
+    public event Action<Point>? EmptyCellClicked;
+
+    /// <summary>İş listesinde gezinirken seçili kartın yerine çizilen deneme. Kayda girmez.</summary>
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Tile? Trial { get; set; }
+
+    /// <summary>Kartın eksiği varsa ne olduğunu söyler; o kartın köşesine işaret konur.</summary>
+    [Browsable(false), DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public Func<Tile, string?>? Missing { get; set; }
+
+    Point? _hoverCell, _pressCell;
+    Tile? _flashTile;
+    int _flashLeft;
+    System.Windows.Forms.Timer? _flashTimer;
+    readonly ToolTip _tip = new() { InitialDelay = 300 };
+    string _tipText = "";
     public event Action<Point, Point>? ContextMenuAt;
 
     enum DragMode { None, Move, Resize }
@@ -124,25 +146,19 @@ sealed class DeckCanvas : Control
         g.ScaleTransform(s, s);
 
         var bg = Ui.ParseColor(th.Background) ?? Deck.Bg;
+        var poster = Prepare();
         if (!PlayMode)
             using (var frame = Rounded(new RectangleF(-14, -14, Device.Width + 28, Device.Height + 28), 26))
             using (var fb = new SolidBrush(ColorTranslator.FromHtml("#1A1F2B")))
                 g.FillPath(fb, frame);
         using (var screen = new SolidBrush(bg)) g.FillRectangle(screen, 0, 0, Device.Width, Device.Height);
 
-        var wallPath = Page.Wallpaper ?? th.Wallpaper;
-        _wallOn = !string.IsNullOrWhiteSpace(wallPath);
         if (_wallOn)
         {
-            if (Server?.Assets.Poster(wallPath, Device.Width, Device.Height) is { } poster)
-                g.DrawImage(poster, 0, 0, Device.Width, Device.Height);
+            if (poster is not null) g.DrawImage(poster, 0, 0, Device.Width, Device.Height);
             using var dim = new SolidBrush(Color.FromArgb((int)(Math.Clamp(th.WallpaperDim, 0, 80) / 100f * 255), 4, 5, 9));
             g.FillRectangle(dim, 0, 0, Device.Width, Device.Height);
         }
-        _cardAlpha = _wallOn ? Math.Clamp((int)((1 - Math.Clamp(th.CardGlass, 0, 80) / 100f) * 255), 40, 255) : 255;
-        var still = _wallOn && !Assets.IsVideo(wallPath!) ? Server?.Assets.Poster(wallPath, Device.Width, Device.Height) : null;
-        _cardAlpha = CardPaint.Begin(th, _wallOn, still, Device, _cardAlpha);
-        LivePreview.CardAlpha = MediaPreview.CardAlpha = WidgetPreview.CardAlpha = _cardAlpha;
 
         if (!PlayMode)
         using (var dash = new Pen(Ui.Mix(bg, Deck.Muted, 0.22f), 1 / s) { DashStyle = DashStyle.Dash })
@@ -150,19 +166,46 @@ sealed class DeckCanvas : Control
                 for (var y = 0; y < Page.Rows; y++)
                 {
                     if (Page.Tiles.Any(t => x >= t.X && x < t.X + t.W && y >= t.Y && y < t.Y + t.H)) continue;
-                    using var path = Rounded(CellRect(Page, x, y, 1, 1), th.Radius);
-                    g.DrawPath(dash, path);
+                    var cr = CellRect(Page, x, y, 1, 1);
+                    using var path = Rounded(cr, th.Radius);
+                    if (_hoverCell == new Point(x, y))
+                    {
+                        using var hot = new SolidBrush(Color.FromArgb(150, Ui.Bg));
+                        using var edge = new Pen(Ui.Cyan, 1.5f / s);
+                        g.FillPath(hot, path);
+                        g.DrawPath(edge, path);
+                        Fx.Glyph(g, Fx.I.Add, Math.Min(cr.Width, cr.Height) * 0.2f, Ui.Cyan, cr);
+                    }
+                    else g.DrawPath(dash, path);
                 }
 
-        if (th.Style == "shadow") CardPaint.Shadows(g, Page.Tiles.Select(t => CellRect(Page, t.X, t.Y, t.W, t.H)), th);
-        foreach (var t in Page.Tiles) DrawTile(g, t, th, s);
+        var shown = Page.Tiles.Select(t => t == _selected && Trial is { } trial ? trial : t).ToList();
+        var cast = shown.Where(t => TileLook.StyleOf(t, th) == "shadow").Select(t => (CellRect(Page, t.X, t.Y, t.W, t.H), TileLook.RadiusOf(t, th))).ToList();
+        if (cast.Count > 0) CardPaint.Shadows(g, cast, th);
+        foreach (var t in shown) DrawTile(g, t, th, s);
+
+        if (!PlayMode && Missing is not null)
+            foreach (var t in Page.Tiles)
+            {
+                if ((t == _selected && Trial is not null) || Missing(t) is null) continue;
+                var b = Badge(Page, t);
+                using var back = new SolidBrush(Color.FromArgb(215, Ui.Bg));
+                g.FillEllipse(back, b);
+                Fx.Glyph(g, "\uE7BA", b.Width * 0.6f, Ui.Warn, b);
+            }
+        if (_flashTile is { } ft && _flashLeft > 0 && Page.Tiles.Contains(ft))
+        {
+            using var path = Rounded(CellRect(Page, ft.X, ft.Y, ft.W, ft.H), TileLook.RadiusOf(ft, th));
+            using var white = new SolidBrush(Color.FromArgb(_flashLeft * 14, Color.White));
+            g.FillPath(white, path);
+        }
 
         if (PlayMode)
         {
             if (_pressTile is not null && Page.Tiles.Contains(_pressTile))
             {
                 var pr = CellRect(Page, _pressTile.X, _pressTile.Y, _pressTile.W, _pressTile.H);
-                using var path = Rounded(pr, th.Radius);
+                using var path = Rounded(pr, TileLook.RadiusOf(_pressTile, th));
                 var c = Ui.ParseColor(_pressTile.Color) ?? Ui.ParseColor(th.Press) ?? Deck.Accent;
                 using var fill = new SolidBrush(Color.FromArgb(70, c));
                 using var pen = new Pen(c, 2 / s);
@@ -187,7 +230,7 @@ sealed class DeckCanvas : Control
         {
             var r = CellRect(Page, _selected.X, _selected.Y, _selected.W, _selected.H);
             r.Inflate(3, 3);
-            using var path = Rounded(r, th.Radius + 3);
+            using var path = Rounded(r, TileLook.RadiusOf(_selected, th) + 3);
             using var pen = new Pen(Ui.Cyan, 2.5f / s);
             g.DrawPath(pen, path);
             var h = HandleRect(Page, _selected);
@@ -196,16 +239,128 @@ sealed class DeckCanvas : Control
         }
     }
 
-    void DrawTile(Graphics g, Tile t, Theme th, float s)
+    /// <summary>Duvar kağıdına göre kartların saydamlığını ayarlar, duvar kağıdının resmini verir.</summary>
+    Image? Prepare()
     {
-        var r = CellRect(Page!, t.X, t.Y, t.W, t.H);
+        var th = Profile!.Theme;
+        var wall = Page!.Wallpaper ?? th.Wallpaper;
+        _wallOn = !string.IsNullOrWhiteSpace(wall);
+        var poster = _wallOn ? Server?.Assets.Poster(wall, Device.Width, Device.Height) : null;
+        var alpha = _wallOn ? Math.Clamp((int)((1 - Math.Clamp(th.CardGlass, 0, 80) / 100f) * 255), 40, 255) : 255;
+        _cardAlpha = CardPaint.Begin(th, _wallOn, _wallOn && !Assets.IsVideo(wall!) ? poster : null, Device, alpha,
+            th.Style == "frost" || Page.Tiles.Any(t => t.Look?.Frame?.Style == "frost") || Trial?.Look?.Frame?.Style == "frost");
+        LivePreview.CardAlpha = MediaPreview.CardAlpha = WidgetPreview.CardAlpha = _cardAlpha;
+        return poster;
+    }
+
+    /// <summary>Tek bir kartı başka bir yüzeye, verilen alana sığdırarak çizer. Simgenin ve yazının yerini geri verir.</summary>
+    public (RectangleF Icon, RectangleF Text) PaintTile(Graphics g, Tile t, RectangleF into, bool on, Page? page = null)
+    {
+        if (Profile is null || Page is null) return default;
+        Prepare();
+        var r = CellRect(page ?? Page, t.X, t.Y, t.W, t.H);
+        var k = Math.Min(into.Width / r.Width, into.Height / r.Height);
+        var x = into.X + (into.Width - r.Width * k) / 2;
+        var y = into.Y + (into.Height - r.Height * k) / 2;
+        var st = g.Save();
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+        g.TranslateTransform(x, y);
+        g.ScaleTransform(k, k);
+        g.TranslateTransform(-r.X, -r.Y);
+        if (TileLook.StyleOf(t, Profile.Theme) == "shadow") CardPaint.Shadows(g, new[] { (r, TileLook.RadiusOf(t, Profile.Theme)) }, Profile.Theme);
+        _iconAt = _textAt = default;
+        DrawTile(g, t, Profile.Theme, k, r, on);
+        g.Restore(st);
+        RectangleF Map(RectangleF q) => q.IsEmpty ? q : new(x + (q.X - r.X) * k, y + (q.Y - r.Y) * k, q.Width * k, q.Height * k);
+        return (Map(_iconAt), Map(_textAt));
+    }
+
+    /// <summary>Kartın bu sayfadaki ölçüsü (tablet pikseli).</summary>
+    public SizeF TileSize(Tile t, Page? page = null) => (page ?? Page) is { } p ? CellRect(p, t.X, t.Y, t.W, t.H).Size : new SizeF(1, 1);
+
+    /// <summary>Duvar kağıdını karartıp verilen alana yayar; büyük kart görüntüsünün arkası için.</summary>
+    public void PaintBackdrop(Graphics g, Rectangle r, float zoom = 1.7f)
+    {
+        var bg = Ui.ParseColor(Profile?.Theme.Background) ?? Deck.Bg;
+        using (var b = new SolidBrush(bg)) g.FillRectangle(b, r);
+        if (Profile is null || Page is null || Prepare() is not { } poster) return;
+        var w = r.Width * zoom; var h = w * poster.Height / poster.Width;
+        if (h < r.Height) { h = r.Height; w = h * poster.Width / poster.Height; }
+        var clip = g.Clip;
+        g.SetClip(r, CombineMode.Intersect);
+        g.DrawImage(poster, r.X + (r.Width - w) / 2, r.Y + (r.Height - h) * 0.42f, w, h);
+        using (var dim = new SolidBrush(Color.FromArgb(184, bg))) g.FillRectangle(dim, r);
+        g.Clip = clip;
+    }
+
+    /// <summary>Denenen kartı kısa bir an parlatır.</summary>
+    public void Flash(Tile t)
+    {
+        _flashTile = t; _flashLeft = 8;
+        if (_flashTimer is null)
+        {
+            _flashTimer = new() { Interval = 35 };
+            _flashTimer.Tick += (_, _) => { if (--_flashLeft <= 0) _flashTimer.Stop(); Invalidate(); };
+        }
+        _flashTimer.Start();
+        Invalidate();
+    }
+
+    RectangleF Badge(Page p, Tile t)
+    {
+        var r = CellRect(p, t.X, t.Y, t.W, t.H);
+        return new RectangleF(r.Right - 33, r.Top + 9, 24, 24);
+    }
+
+    Point? EmptyCellAt(PointF d)
+    {
+        if (Page is not { } p) return null;
+        var c = CellAt(p, d);
+        return CellRect(p, c.X, c.Y, 1, 1).Contains(d) && Fits(p, new Rectangle(c.X, c.Y, 1, 1), null) ? c : null;
+    }
+
+    void Tip(string text)
+    {
+        if (text == _tipText) return;
+        _tipText = text;
+        _tip.SetToolTip(this, text);
+    }
+
+    RectangleF _iconAt, _textAt;
+
+    void DrawTile(Graphics g, Tile t, Theme th, float s, RectangleF? at = null, bool? show = null)
+    {
+        var r = at ?? CellRect(Page!, t.X, t.Y, t.W, t.H);
+        if (t.Look is null) { DrawCard(g, t, th, s, r, show); return; }
+        var was = _cardAlpha;
+        using var look = CardLook.Enter(g, t, r, th, _cardAlpha, _wallOn, Server?.Assets,
+            t.Kind == "plugin" && t.Plugin is not null && (Server?.Plugins.Mood(t) is { } m ? m.Kind == "old" : Server?.Plugins.Value(t.Plugin)?.Rich?.Layout == "image"));
+        LivePreview.CardAlpha = MediaPreview.CardAlpha = WidgetPreview.CardAlpha = _cardAlpha = look.Alpha;
+        try { DrawCard(g, t, look.Theme, s, look.Area, show); }
+        finally { LivePreview.CardAlpha = MediaPreview.CardAlpha = WidgetPreview.CardAlpha = _cardAlpha = was; }
+        if (t.Kind == "media" && look.Scale != 1) MediaPreview.Move(t.Id, look.ToReal);
+    }
+
+    void DrawCard(Graphics g, Tile t, Theme th, float s, RectangleF r, bool? show)
+    {
         if (t.IsLive) { LivePreview.Draw(g, t, r, th, Server); return; }
         if (t.Kind == "media") { MediaPreview.Draw(g, t, r, th, Server); return; }
+        if (t.Kind == "plugin" && PlayMode)
+        {
+            _zones.Remove(t.Id);
+            (CardTouch.Zones, CardTouch.Pressed) = (_zones, _zoneDown?.Zone.Key);
+            try { WidgetPreview.Draw(g, t, r, th, Server); }
+            finally { (CardTouch.Zones, CardTouch.Pressed) = (null, null); }
+            return;
+        }
         if (t.Kind is "clock" or "timer" or "weather" or "plugin") { WidgetPreview.Draw(g, t, r, th, Server); return; }
-        var isOn = t.Kind == "toggle" && (PreviewOn == t.Id || (PlayMode && IsOn?.Invoke(t) == true));
+        var isOn = t.Kind == "toggle" && (show ?? PreviewOn == t.Id || (PlayMode && IsOn?.Invoke(t) == true));
         var on = isOn ? t.On ?? new TileVariant() : null;
         var label = on?.Label ?? t.Label;
         var subText = on?.Sub ?? t.Sub;
+        if (TileLook.Hides(t)) label = subText = null;
         if (PlayMode && Server is not null) { label = Server.Vars.Expand(label); subText = Server.Vars.Expand(subText); }
         var iconRef = on?.Icon ?? t.Icon;
         var colorHex = on?.Color ?? t.Color;
@@ -238,7 +393,7 @@ sealed class DeckCanvas : Control
         }
 
         var hasText = !string.IsNullOrWhiteSpace(label);
-        var iconPx = (int)Math.Round(Math.Min(r.Width * 0.42, r.Height * (hasText ? 0.36 : 0.55)));
+        var iconPx = TileLook.IconSize(t, r.Width, r.Height, hasText);
         var textColor = Ui.ParseColor(th.Text) ?? Deck.Ink;
         var iconColor = on?.Color ?? t.IconColor ?? t.Color ?? th.Text;
 
@@ -250,9 +405,9 @@ sealed class DeckCanvas : Control
             icon = new Bitmap(gi);
         }
 
-        var labelSize = Math.Clamp(Math.Min(r.Height * 0.13f, r.Width * 0.12f), 10f, 17f);
-        using var labelFont = new Font("Segoe UI Semibold", labelSize, GraphicsUnit.Pixel);
-        using var subFont = new Font("Segoe UI", labelSize * 0.8f, GraphicsUnit.Pixel);
+        var labelSize = Math.Clamp(Math.Min(r.Height * 0.13f, r.Width * 0.12f), 10f, 17f) * TileLook.TextScale(t);
+        using var labelFont = CardLook.Font("Segoe UI Semibold", labelSize, GraphicsUnit.Pixel);
+        using var subFont = CardLook.Font("Segoe UI", labelSize * 0.8f, GraphicsUnit.Pixel);
         using var textBrush = new SolidBrush(textColor);
         var muted0 = Ui.ParseColor(th.SubText) ?? Deck.Muted;
         using var subBrush = new SolidBrush(accent is { } ac ? Ui.Mix(muted0, ac, 0.45f) : muted0);
@@ -268,7 +423,7 @@ sealed class DeckCanvas : Control
             {
                 var tw = Math.Min(r.Width * 0.42f, 64);
                 var topH = Math.Max(labelSize * 1.7f, 46);
-                track = new RectangleF(r.Left + (r.Width - tw) / 2, r.Top + pad + topH, tw, r.Height - 2 * pad - topH - labelSize * 1.7f);
+                track = new RectangleF(r.Left + (r.Width - tw) / 2, r.Top + pad + topH, tw, r.Height - 2 * pad - topH - (string.IsNullOrWhiteSpace(label) ? 0 : labelSize * 1.7f));
                 labelY = r.Bottom - pad - labelSize * 1.2f; valueY = r.Top + pad;
             }
             else
@@ -317,9 +472,20 @@ sealed class DeckCanvas : Control
             if (label is not null)
             {
                 var lf = new StringFormat(fmt) { Alignment = vertical ? StringAlignment.Center : StringAlignment.Near };
+                _textAt = new RectangleF(r.Left + pad, labelY, r.Width - 2 * pad - (vertical ? 0 : 40), labelSize * 1.4f);
                 g.DrawString(label, labelFont, textBrush, new RectangleF(r.Left + pad, labelY, r.Width - 2 * pad - (vertical ? 0 : 40), labelSize * 1.4f), lf);
             }
             icon?.Dispose();
+            return;
+        }
+
+        var place = t.Look?.Icon?.Place;
+        var align = t.Look?.Text?.Align;
+        if ((place ?? align) is not null && hasText)
+        {
+            Placed(g, t, r, icon, iconPx, label!, r.Height > 90 ? subText : null, place, align, labelSize, labelFont, subFont, textBrush, subBrush, fmt);
+            icon?.Dispose();
+            PageMark(g, t, r, fill);
             return;
         }
 
@@ -327,12 +493,14 @@ sealed class DeckCanvas : Control
         if (horizontal)
         {
             var ix = r.Left + r.Height * 0.22f;
-            g.DrawImage(icon!, ix, r.Top + (r.Height - iconPx) / 2, iconPx, iconPx);
+            _iconAt = new RectangleF(ix, r.Top + (r.Height - iconPx) / 2, iconPx, iconPx);
+            g.DrawImage(icon!, _iconAt);
             var tx = ix + iconPx + r.Height * 0.18f;
             var lines = subText is null ? 1 : 2;
             var lineH = labelSize * 1.25f;
             var ty = r.Top + r.Height / 2 - lines * lineH / 2;
             fmt.Alignment = StringAlignment.Near;
+            _textAt = new RectangleF(tx, ty, r.Right - tx - 8, lines * lineH);
             g.DrawString(label, labelFont, textBrush, new RectangleF(tx, ty, r.Right - tx - 8, lineH), fmt);
             if (subText is not null) g.DrawString(subText, subFont, subBrush, new RectangleF(tx, ty + lineH, r.Right - tx - 8, lineH), fmt);
         }
@@ -343,12 +511,61 @@ sealed class DeckCanvas : Control
             var gap = icon is not null && hasText ? r.Height * 0.08f : 0;
             var total = (icon is null ? 0 : iconPx) + gap + labelH + subH;
             var y = r.Top + (r.Height - total) / 2;
-            if (icon is not null) { g.DrawImage(icon, r.Left + (r.Width - iconPx) / 2, y, iconPx, iconPx); y += iconPx + gap; }
+            if (icon is not null)
+            {
+                _iconAt = new RectangleF(r.Left + (r.Width - iconPx) / 2, y, iconPx, iconPx);
+                g.DrawImage(icon, _iconAt);
+                y += iconPx + gap;
+            }
+            if (hasText) _textAt = new RectangleF(r.Left + 6, y, r.Width - 12, labelH + subH);
             if (hasText) g.DrawString(label, labelFont, textBrush, new RectangleF(r.Left + 6, y, r.Width - 12, labelH), fmt);
             if (subH > 0) g.DrawString(subText, subFont, subBrush, new RectangleF(r.Left + 6, y + labelH, r.Width - 12, subH), fmt);
         }
         icon?.Dispose();
+        PageMark(g, t, r, fill);
+    }
 
+    // Simgenin yeri ya da yazının hizası seçilmiş düğme. Tabletteki karşılığı DeckView.kt içinde aynı adla.
+    void Placed(Graphics g, Tile t, RectangleF r, Image? icon, int iconPx, string label, string? sub, string? place, string? align,
+        float labelSize, Font labelFont, Font subFont, Brush textBrush, Brush subBrush, StringFormat fmt)
+    {
+        var row = t.W >= 2 && t.H == 1;
+        place = icon is null ? "top" : place ?? (row ? "left" : "top");
+        if (place is "left" or "right")
+        {
+            var pad = row ? r.Height * 0.22f : 12;
+            var gap = row ? r.Height * 0.18f : 8;
+            float ix = place == "left" ? r.Left + pad : r.Right - pad - iconPx, x = place == "left" ? ix + iconPx + gap : r.Left + pad;
+            var w = (place == "left" ? r.Right - Math.Min(pad, 12) : ix - gap) - x;
+            var lineH = labelSize * 1.25f;
+            var h = lineH * (sub is null ? 1 : 2);
+            var y = r.Top + (r.Height - h) / 2;
+            _iconAt = new RectangleF(ix, r.Top + (r.Height - iconPx) / 2, iconPx, iconPx);
+            _textAt = new RectangleF(x, y, w, h);
+            fmt.Alignment = align switch { "center" => StringAlignment.Center, "right" => StringAlignment.Far, _ => StringAlignment.Near };
+            g.DrawImage(icon!, _iconAt);
+            g.DrawString(label, labelFont, textBrush, new RectangleF(x, y, w, lineH), fmt);
+            if (sub is not null) g.DrawString(sub, subFont, subBrush, new RectangleF(x, y + lineH, w, lineH), fmt);
+            return;
+        }
+        float labelH = labelSize * 1.3f, subH = sub is null ? 0 : labelSize * 1.1f, space = icon is null ? 0 : r.Height * 0.08f, side = align is "left" or "right" ? 12 : 6;
+        var iconH = icon is null ? 0 : iconPx;
+        var top = r.Top + (r.Height - iconH - space - labelH - subH) / 2;
+        float textY = place == "bottom" ? top : top + iconH + space, iconY = place == "bottom" ? top + labelH + subH + space : top;
+        fmt.Alignment = align switch { "left" => StringAlignment.Near, "right" => StringAlignment.Far, _ => StringAlignment.Center };
+        if (icon is not null)
+        {
+            var ix = align switch { "left" => r.Left + side, "right" => r.Right - side - iconPx, _ => r.Left + (r.Width - iconPx) / 2 };
+            _iconAt = new RectangleF(ix, iconY, iconPx, iconPx);
+            g.DrawImage(icon, _iconAt);
+        }
+        _textAt = new RectangleF(r.Left + side, textY, r.Width - 2 * side, labelH + subH);
+        g.DrawString(label, labelFont, textBrush, new RectangleF(r.Left + side, textY, r.Width - 2 * side, labelH), fmt);
+        if (sub is not null) g.DrawString(sub, subFont, subBrush, new RectangleF(r.Left + side, textY + labelH, r.Width - 2 * side, subH), fmt);
+    }
+
+    static void PageMark(Graphics g, Tile t, RectangleF r, Color fill)
+    {
         if (t.Action?.Type is "page" or "folder")
         {
             using var mark = new SolidBrush(Ui.Mix(fill, Deck.Cyan, 0.8f));
@@ -406,6 +623,7 @@ sealed class DeckCanvas : Control
             return;
         }
         var t = TileAt(Page, d);
+        _pressCell = t is null ? EmptyCellAt(d) : null;
         Selected = t;
         if (t is not null)
         {
@@ -424,7 +642,11 @@ sealed class DeckCanvas : Control
         if (_drag == DragMode.None)
         {
             var overHandle = _selected is not null && Page.Tiles.Contains(_selected) && HandleRect(Page, _selected).Contains(d);
-            Cursor = overHandle ? Cursors.SizeNWSE : TileAt(Page, d) is not null ? Cursors.SizeAll : Cursors.Default;
+            var over = TileAt(Page, d);
+            var cellAt = over is null ? EmptyCellAt(d) : null;
+            if (cellAt != _hoverCell) { _hoverCell = cellAt; Invalidate(); }
+            Cursor = overHandle ? Cursors.SizeNWSE : over is not null ? Cursors.SizeAll : cellAt is not null ? Cursors.Hand : Cursors.Default;
+            Tip(over is not null && Badge(Page, over).Contains(d) ? Missing?.Invoke(over) ?? "" : "");
             return;
         }
         var cell = CellAt(Page, d);
@@ -439,6 +661,13 @@ sealed class DeckCanvas : Control
     protected override void OnMouseUp(MouseEventArgs e)
     {
         if (PlayMode) { PlayUp(e); return; }
+        if (e.Button == MouseButtons.Left && _pressCell is { } pc && Page is not null)
+        {
+            _pressCell = null;
+            _drag = DragMode.None;
+            if (EmptyCellAt(ToDevice(e.Location)) == pc) EmptyCellClicked?.Invoke(pc);
+            return;
+        }
         if (_drag == DragMode.None || Page is null || _selected is null) { _drag = DragMode.None; return; }
         var t = _selected;
         var changed = _ghost != new Rectangle(t.X, t.Y, t.W, t.H);
@@ -452,14 +681,6 @@ sealed class DeckCanvas : Control
         _drag = DragMode.None;
         Invalidate();
         SelectionChanged?.Invoke();
-    }
-
-    protected override void OnMouseDoubleClick(MouseEventArgs e)
-    {
-        if (PlayMode) return;
-        if (Page is null || e.Button != MouseButtons.Left) return;
-        var d = ToDevice(e.Location);
-        if (TileAt(Page, d) is null) EmptyCellDoubleClicked?.Invoke(CellAt(Page, d));
     }
 
     protected override void OnResize(EventArgs e) { base.OnResize(e); Invalidate(); }
@@ -527,6 +748,7 @@ sealed class DeckCanvas : Control
             return;
         }
         if (t is { Kind: "timer" } && e.Button == MouseButtons.Left) { _timerTile = t; Capture = true; return; }
+        if (e.Button == MouseButtons.Left && ZoneAt(t, d0) is { } zone) { _zoneDown = (t!, zone); Capture = true; Invalidate(); return; }
         if (t is null || !Pressable(t)) return;
         if (e.Button == MouseButtons.Right)
         {
@@ -563,7 +785,7 @@ sealed class DeckCanvas : Control
         if (_slideTile is { } st) { SlideTo(st, ToDevice(e.Location), final: false); return; }
         var t = TileAt(Page, ToDevice(e.Location));
         var d = ToDevice(e.Location);
-        var hand = t is not null && (Pressable(t) || t.Kind is "timer" || t.Kind == "slider" && t.Target != "tablet" || t.Kind == "media" && MediaHitAt(t, d) is not null);
+        var hand = t is not null && (Pressable(t) || t.Kind is "timer" || t.Kind == "slider" && t.Target != "tablet" || t.Kind == "media" && MediaHitAt(t, d) is not null || ZoneAt(t, d) is not null);
         Cursor = hand ? Cursors.Hand : Cursors.Default;
         if (_pressTile is not null && t != _pressTile) { _holdTimer?.Stop(); _pressTile = null; Invalidate(); }
     }
@@ -591,6 +813,13 @@ sealed class DeckCanvas : Control
                 v = Math.Clamp((up.X - mh.X0) / (mh.X1 - mh.X0), 0, 1) * dur;
             }
             MediaCommand?.Invoke(mt, mh.Cmd, v);
+            return;
+        }
+        if (_zoneDown is { } down)
+        {
+            _zoneDown = null; Capture = false;
+            Invalidate();
+            if (RectangleF.Inflate(down.Zone.Area, 6, 6).Contains(ToDevice(e.Location))) ZonePressed?.Invoke(down.Tile, down.Zone);
             return;
         }
         if (_timerTile is { } tt)
@@ -634,12 +863,13 @@ sealed class DeckCanvas : Control
     protected override void OnMouseLeave(EventArgs e)
     {
         base.OnMouseLeave(e);
+        if (_hoverCell is not null) { _hoverCell = null; Invalidate(); }
         if (PlayMode && _pressTile is not null && !Capture) { _holdTimer?.Stop(); _pressTile = null; Invalidate(); }
     }
 
     protected override void Dispose(bool disposing)
     {
-        if (disposing) { _holdTimer?.Dispose(); _tapTimer?.Dispose(); }
+        if (disposing) { _holdTimer?.Dispose(); _tapTimer?.Dispose(); _flashTimer?.Dispose(); _tip.Dispose(); }
         base.Dispose(disposing);
     }
 }

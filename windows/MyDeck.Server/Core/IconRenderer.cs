@@ -22,7 +22,8 @@ public static class IconRenderer
     {
         if (string.IsNullOrWhiteSpace(icon) || size < 8) return null;
         size = Math.Clamp(size, 8, 256);
-        return Cache.GetOrAdd($"{icon}|{size}|{color}", _ =>
+        var key = $"{icon}|{size}|{color}";
+        var png = Cache.GetOrAdd(key, _ =>
         {
             try
             {
@@ -36,6 +37,9 @@ public static class IconRenderer
             }
             catch { return null; }
         });
+        // Çizilemeyen simge hafızada boş kalmasın, sonra yeniden denensin
+        if (png is null && icon.StartsWith("glyph:", StringComparison.OrdinalIgnoreCase)) Cache.TryRemove(key, out _);
+        return png;
     }
 
     public static void Clear() => Cache.Clear();

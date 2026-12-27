@@ -3,6 +3,7 @@
   "name": "Ping",
   "description": "Shows the round-trip time to an address. Green is good, yellow is slow, red means no answer.",
   "version": "1.0",
+  "format": 1,
   "data": [
     {
       "id": "ping",

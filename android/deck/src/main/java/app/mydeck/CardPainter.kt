@@ -25,7 +25,7 @@ class CardPainter(private val d: Float) {
 
         fun isLight(th: Theme) = lum(th.tile) > 0.55f
 
-        fun styled(th: Theme) = th.style != null || th.line > 1f
+        fun styled(th: Theme) = CardLook.now != null || th.style != null || th.line > 1f
 
         fun mix(a: Int, b: Int, k: Float): Int = Color.rgb(
             (Color.red(a) + (Color.red(b) - Color.red(a)) * k).toInt(),
@@ -103,7 +103,15 @@ class CardPainter(private val d: Float) {
     }
 
     fun fill(c: Canvas, r: RectF, th: Theme, color: Int, alpha: Int, own: Boolean = false) {
-        val rad = th.radius
+        val look = CardLook.now
+        if (look == null) fillIn(c, r, th, color, alpha, own, th.radius, null)
+        else look.outside(c) { fillIn(c, it, th, color, alpha, own || look.back != null || look.opacity != null, look.radius, look) }
+    }
+
+    private fun fillIn(c: Canvas, r: RectF, th: Theme, color: Int, alpha: Int, own: Boolean, rad: Float, look: CardLook?) {
+        fun paint(c: Canvas, r: RectF, rad: Float, color: Int, alpha: Int) {
+            if (look != null) look.paint(c, r, fill, color, alpha) else solid(c, r, rad, color, alpha)
+        }
         val shine = if (isLight(th)) Color.WHITE else th.text
         fill.shader = null
         when (if (own && th.style == "outline") null else th.style) {
@@ -123,9 +131,9 @@ class CardPainter(private val d: Float) {
             }
             "shadow" -> paint(c, r, rad, if (isLight(th)) color else mix(color, Color.WHITE, 0.07f), alpha)
             "frost" -> {
-                val base = mix(color, shine, 0.1f)
+                val base = mix(if (look?.back != null) th.tile else color, shine, 0.1f)
                 val f = frost
-                if (!wall || !frostOn || f == null) { paint(c, r, rad, base, alpha); return }
+                if (!wall || !frostOn || f == null || look?.back == "gradient" || look?.back == "image") { paint(c, r, rad, base, alpha); return }
                 m.setScale(viewW.toFloat() / frostW, viewH.toFloat() / frostH)
                 f.setLocalMatrix(m)
                 fill.color = Color.BLACK
@@ -136,7 +144,7 @@ class CardPainter(private val d: Float) {
                 val a1 = th.dim.coerceIn(0f, 0.9f)
                 val a2 = if (isLight(th)) max(0.76f, alpha / 255f * 0.77f) else alpha / 255f * 0.77f
                 val a = 1f - (1f - a1) * (1f - a2)
-                paint(c, r, rad, mix(Color.rgb(4, 5, 9), base, if (a <= 0f) 1f else a2 / a), (a * 255).toInt())
+                solid(c, r, rad, mix(Color.rgb(4, 5, 9), base, if (a <= 0f) 1f else a2 / a), (a * 255).toInt())
             }
             else -> paint(c, r, rad, color, alpha)
         }
@@ -144,6 +152,27 @@ class CardPainter(private val d: Float) {
 
     // accent: kartın kendi rengi var. on: düğme şu an açık.
     fun border(c: Canvas, r: RectF, th: Theme, color: Int, accent: Boolean, on: Boolean, alpha: Int) {
+        val look = CardLook.now
+        if (look == null) { borderIn(c, r, th, color, accent, on, alpha, th.radius); return }
+        if (look.line == 0) return
+        look.outside(c) {
+            if (look.line == null && look.lineColor == null) borderIn(c, it, th, color, accent, on, alpha, look.radius)
+            else {
+                // Kullanıcının seçtiği renk ve kalınlık olduğu gibi çizilir, stil karışmaz
+                val unit = max(1f, d)
+                val width = unit * (look.line?.toFloat() ?: max(1f, if (th.style == "outline" && th.line <= 1f) 1.5f else th.line))
+                if (th.style == "gloss") glint(c, it, look.radius, width)
+                val h = width / 2
+                box.set(it.left + h, it.top + h, it.right - h, it.bottom - h)
+                val rad = max(0f, look.radius - h)
+                stroke.strokeWidth = width
+                stroke.color = look.lineColor ?: color
+                c.drawRoundRect(box, rad, rad, stroke)
+            }
+        }
+    }
+
+    private fun borderIn(c: Canvas, r: RectF, th: Theme, color: Int, accent: Boolean, on: Boolean, alpha: Int, radius: Float) {
         val unit = max(1f, d)
         val thick = th.line > 1.5f
         val shine = if (isLight(th)) Color.WHITE else th.text
@@ -163,16 +192,8 @@ class CardPainter(private val d: Float) {
         if (on || thick) a = 255
         val h = width / 2
         box.set(r.left + h, r.top + h, r.right - h, r.bottom - h)
-        val rad = max(0f, th.radius - h)
-        if (th.style == "gloss") {
-            val i = width + unit / 2
-            val inner = RectF(r.left + i, r.top + i, r.right - i, r.bottom - i)
-            stroke.strokeWidth = unit
-            stroke.color = Color.BLACK
-            stroke.shader = grad(r.top, r.top + min(r.height() * 0.3f, 22 * d), Color.argb(66, 255, 255, 255), Color.argb(0, 255, 255, 255))
-            c.drawRoundRect(inner, max(0f, th.radius - i), max(0f, th.radius - i), stroke)
-            stroke.shader = null
-        }
+        val rad = max(0f, radius - h)
+        if (th.style == "gloss") glint(c, r, radius, width)
         stroke.strokeWidth = width
         stroke.color = col
         stroke.alpha = a
@@ -180,19 +201,30 @@ class CardPainter(private val d: Float) {
         stroke.alpha = 255
     }
 
+    private fun glint(c: Canvas, r: RectF, radius: Float, width: Float) {
+        val unit = max(1f, d)
+        val i = width + unit / 2
+        val rad = max(0f, radius - i)
+        stroke.strokeWidth = unit
+        stroke.color = Color.BLACK
+        stroke.shader = grad(r.top, r.top + min(r.height() * 0.3f, 22 * d), Color.argb(66, 255, 255, 255), Color.argb(0, 255, 255, 255))
+        c.drawRoundRect(RectF(r.left + i, r.top + i, r.right - i, r.bottom - i), rad, rad, stroke)
+        stroke.shader = null
+    }
+
     // Gölgeler sayfa resmine bir kez çizilir; kartların içi temizlenir ki saydam kart kararmasın.
-    fun shadows(c: Canvas, rects: List<RectF>, th: Theme) {
+    fun shadows(c: Canvas, rects: List<Pair<RectF, Float>>, th: Theme) {
         fill.shader = null
         fill.color = Color.BLACK
         fill.alpha = if (isLight(th)) 66 else 190
         fill.maskFilter = BlurMaskFilter(9 * d, BlurMaskFilter.Blur.NORMAL)
-        for (r in rects) { box.set(r); box.offset(0f, 4 * d); c.drawRoundRect(box, th.radius, th.radius, fill) }
+        for ((r, rad) in rects) { box.set(r); box.offset(0f, 4 * d); c.drawRoundRect(box, rad, rad, fill) }
         fill.maskFilter = null
         fill.alpha = 255
-        for (r in rects) c.drawRoundRect(r, th.radius, th.radius, clear)
+        for ((r, rad) in rects) c.drawRoundRect(r, rad, rad, clear)
     }
 
-    private fun paint(c: Canvas, r: RectF, rad: Float, color: Int, alpha: Int) {
+    private fun solid(c: Canvas, r: RectF, rad: Float, color: Int, alpha: Int) {
         fill.color = color
         fill.alpha = alpha
         c.drawRoundRect(r, rad, rad, fill)

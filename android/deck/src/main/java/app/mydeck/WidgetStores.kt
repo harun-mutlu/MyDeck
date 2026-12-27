@@ -96,15 +96,27 @@ object TimerStore {
     }
 }
 
+/**
+ * Kartın bilgisi yolunda değilken hali: wait (ilk bilgi bekleniyor), old (son bilgi duruyor ama eskidi), fail (bilgi yok).
+ * Yazıları bilgisayar hazırlar. Bilgisayardaki karşılığı PluginMood.cs.
+ */
+class Mood(
+    val kind: String, val shape: String? = null, val age: String = "", val ageShort: String = "",
+    val title: String = "", val hint: String = "", val hintShort: String? = null, val icon: android.graphics.Bitmap? = null,
+    val tone: String = "bad", val tap: Boolean = false,
+)
+
 object PluginStore {
-    class Value(val v: String, val sub: String?, val color: Int?, val pct: Float?)
+    class Value(val v: String, val sub: String?, val color: Int?, val pct: Float?, val rich: RichData?, val mood: Mood? = null)
 
     private val values = HashMap<String, Value>()
     var onChange: (() -> Unit)? = null
 
     fun get(id: String): Value? = values[id]
 
-    fun apply(s: JSONObject) {
+    // Resim de burada açılır; ekranı bekletmesin diye bağlantı iş parçacığında çağrılır.
+    fun parse(s: JSONObject): Map<String, Value> {
+        val out = HashMap<String, Value>()
         val keys = s.keys()
         while (keys.hasNext()) {
             val id = keys.next()
@@ -113,9 +125,53 @@ object PluginStore {
                 try { android.graphics.Color.parseColor(it) } catch (_: IllegalArgumentException) { null }
             }
             val pct = if (o.isNull("p") || !o.has("p")) null else o.optDouble("p", 0.0).toFloat().coerceIn(0f, 1f)
-            values[id] = Value(o.optString("v", ""), if (o.isNull("sub")) null else o.optString("sub").ifEmpty { null }, color, pct)
+            out[id] = Value(o.optString("v", ""), if (o.isNull("sub")) null else o.optString("sub").ifEmpty { null }, color, pct,
+                if (o.isNull("r")) null else o.optJSONObject("r")?.let { rich(it) },
+                if (o.isNull("m")) null else o.optJSONObject("m")?.let { mood(it) })
         }
+        return out
+    }
+
+    fun apply(m: Map<String, Value>) {
+        values.putAll(m)
+        m.keys.forEach { CardRuns.fresh(it) }
         onChange?.invoke()
+    }
+
+    private fun text(o: JSONObject, k: String): String? = if (o.isNull(k)) null else o.optString(k).ifEmpty { null }
+
+    private fun mood(o: JSONObject): Mood? {
+        val kind = o.optString("k")
+        if (kind != "wait" && kind != "old" && kind != "fail") return null
+        val icon = text(o, "i")?.let {
+            try {
+                val bytes = android.util.Base64.decode(it, android.util.Base64.DEFAULT)
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            } catch (_: Exception) { null }
+        }
+        return Mood(kind, text(o, "f"), text(o, "a") ?: "", text(o, "s") ?: "", text(o, "t") ?: "", text(o, "h") ?: "", text(o, "hs"), icon, text(o, "c") ?: "bad", o.optBoolean("tap"))
+    }
+
+    private fun rich(o: JSONObject): RichData {
+        val items = ArrayList<RichItem>()
+        o.optJSONArray("it")?.let { a ->
+            for (i in 0 until a.length()) {
+                val x = a.optJSONArray(i) ?: continue
+                fun at(k: Int) = if (x.isNull(k)) null else x.optString(k)
+                items.add(RichItem(at(0) ?: "", at(1), at(2), if (x.isNull(3)) null else x.optDouble(3, 0.0).toFloat().coerceIn(0f, 1f), at(4) ?: at(0) ?: ""))
+            }
+        }
+        val points = o.optJSONArray("g")?.let { a -> (0 until a.length()).map { if (a.isNull(it)) null else a.optDouble(it, 0.0) } }
+        val image = text(o, "im")?.let {
+            try {
+                val bytes = android.util.Base64.decode(it, android.util.Base64.DEFAULT)
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size,
+                    android.graphics.BitmapFactory.Options().apply { inPreferredConfig = android.graphics.Bitmap.Config.RGB_565 })
+            } catch (_: Exception) { null } catch (_: OutOfMemoryError) { null }
+        }
+        val g = if (o.isNull("gs")) null else o.optJSONObject("gs")
+        return RichData(o.optString("k"), text(o, "st"), text(o, "tx"), items, text(o, "nn"), text(o, "u"), text(o, "em"), text(o, "nt"), points, text(o, "sp"), image,
+            g?.let { text(it, "s") }, g?.takeIf { !it.isNull("m") }?.optDouble("m"), g?.takeIf { !it.isNull("p") }?.optBoolean("p"))
     }
 }
 

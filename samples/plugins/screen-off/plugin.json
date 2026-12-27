@@ -3,6 +3,7 @@
   "name": "Screen off",
   "description": "Turns the monitor off. Move the mouse or press a key to turn it back on.",
   "version": "1.0",
+  "format": 1,
   "actions": [
     {
       "id": "off",

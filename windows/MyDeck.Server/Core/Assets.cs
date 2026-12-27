@@ -104,6 +104,34 @@ public sealed class Assets
         }
     }
 
+    readonly ConcurrentDictionary<string, (Image Image, string Average)> _tilePictures = new();
+
+    /// <summary>Kartın arka plan resmi: karta göre kırpılmış, karartılmış. Yanında ortalama rengi.</summary>
+    public (Image Image, string Average)? TilePicture(string? path, int w, int h, int dim)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path) || IsVideo(path) || w < 8 || h < 8) return null;
+        try
+        {
+            var key = $"{FileKey(path)}|{w}x{h}|{dim}";
+            if (_tilePictures.TryGetValue(key, out var hit)) return hit;
+            // Kaydırgaç oynarken her adımda dosya yeniden açılmasın diye karartmasız hali Poster saklar
+            if (Poster(path, w, h) is not { } clean) return null;
+            var bmp = new Bitmap(w, h, PixelFormat.Format24bppRgb);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                lock (clean) g.DrawImage(clean, new Rectangle(0, 0, w, h));
+                using var dark = new SolidBrush(Color.FromArgb(Math.Clamp(dim, 0, 80) * 255 / 100, 0, 0, 0));
+                g.FillRectangle(dark, 0, 0, w, h);
+            }
+            long r = 0, gr = 0, b = 0, n = 0;
+            for (var y = h / 32; y < h; y += Math.Max(1, h / 16))
+                for (var x = w / 32; x < w; x += Math.Max(1, w / 16)) { var c = bmp.GetPixel(x, y); r += c.R; gr += c.G; b += c.B; n++; }
+            if (_tilePictures.Count > 60) _tilePictures.Clear();
+            return _tilePictures[key] = (bmp, $"#{r / n:X2}{gr / n:X2}{b / n:X2}");
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or OutOfMemoryException or UnauthorizedAccessException or System.Runtime.InteropServices.ExternalException or InvalidOperationException) { return null; }
+    }
+
     readonly ConcurrentDictionary<string, Image> _posters = new();
 
     public Image? Poster(string? path, int w, int h)

@@ -58,6 +58,8 @@ public sealed class DeckServer : IDisposable
 
     public PluginHost Plugins { get; }
 
+    public DiscordLink Discord { get; }
+
     public Assets Assets { get; }
 
     public Variables Vars { get; }
@@ -89,8 +91,13 @@ public sealed class DeckServer : IDisposable
         Plugins = new PluginHost(root, ConfigDir);
         Plugins.Log += (t, k) => Log?.Invoke(t, k == "warn" ? LogKind.Warn : LogKind.Info);
         Actions.Plugins = Plugins;
+        Discord = new DiscordLink();
+        Discord.Log += (m, warn) => Log?.Invoke(m, warn ? LogKind.Warn : LogKind.Good);
+        Plugins.Add(Discord);
+        Discord.Changed += OnDiscordChanged;
         Plugins.SetJobs(_profile);
         Plugins.ValueChanged += OnPluginValue;
+        Discord.Start();
         Backup.AutoDaily(ConfigDir, ProfilePath);
         Weather.Warn += m => Log?.Invoke(m, LogKind.Warn);
         Weather.Changed += wx =>
@@ -355,6 +362,7 @@ public sealed class DeckServer : IDisposable
                 {
                     case "ping": Pong(c, msg); break;
                     case "press": OnPress(c, msg); break;
+                    case "card": OnCard(c, msg); break;
                     case "slide": OnSlide(msg); break;
                     case "slidemute": OnSlideMute(c, msg); break;
                     case "media": OnMediaCommand(msg); break;
@@ -566,22 +574,36 @@ public sealed class DeckServer : IDisposable
         foreach (var c in _clients.Keys.Where(c => c.Paired || c.Legacy)) OfferUpdate(c);
     }
 
-    void OnPluginValue(string key, PluginValue v)
+    void OnPluginValue(string key, PluginValue? _)
     {
         Profile p; lock (_profileLock) p = _profile;
         var s = new JsonObject();
         foreach (var t in p.Pages.SelectMany(pg => pg.Tiles))
-            if (t.Kind == "plugin" && t.Plugin is not null && PluginHost.Key(t.Plugin) == key) s[t.Id] = PluginHost.ToJson(v);
+            if (t.Kind == "plugin" && t.Plugin is not null && PluginHost.Key(t.Plugin) == key && Plugins.ValueJson(t) is { } v) s[t.Id] = v;
         if (s.Count > 0) Broadcast(new JsonObject { ["t"] = "pv", ["s"] = s });
     }
 
-    bool? PluginOn(Tile t) => t.Plugin is null ? null : Plugins.Value(t.Plugin)?.On;
+    // Discord kapalıyken aç / kapat kartının altında "Açık" değil, sebebi yazsın.
+    string? Unavailable(Tile t) =>
+        t.Kind == "toggle" && t.Source == "plugin" && t.Plugin?.Plugin == DiscordLink.Id && Plugins.Value(t.Plugin) is { On: null } v ? v.Sub : null;
+
+    DiscordState _discordShown;
+    void OnDiscordChanged()
+    {
+        if (_discordShown == Discord.State) return;
+        _discordShown = Discord.State;
+        Profile p; lock (_profileLock) p = _profile;
+        if (p.Pages.Any(pg => pg.Tiles.Any(t => t.Plugin?.Plugin == DiscordLink.Id))) ScheduleRelayout();
+    }
+
+    bool? PluginOn(Tile t) => t.Plugin is null || Plugins.Down(t.Plugin) ? null : Plugins.Value(t.Plugin)?.On;
 
     public void RefreshPlugins()
     {
         Plugins.Reload();
         Profile p; lock (_profileLock) p = _profile;
         Plugins.SetJobs(p);
+        Plugins.TellAll();
     }
 
     void OnWifiLog(Client c, JsonNode msg)
@@ -637,6 +659,84 @@ public sealed class DeckServer : IDisposable
                 toast?.Invoke(T("{0}: couldn't run", tile.Label));
             }
         });
+    }
+
+    void OnCard(Client c, JsonNode msg)
+    {
+        var id = msg["tile"]?.GetValue<string>();
+        var (button, row) = (msg["b"]?.GetValue<int>(), msg["row"]?.GetValue<string>());
+        Tile? tile;
+        lock (_profileLock) tile = _profile.Pages.SelectMany(p => p.Tiles).FirstOrDefault(t => t.Id == id);
+        _ = Task.Run(async () =>
+        {
+            var error = tile is null ? "" : await PressCard(tile, button, row);
+            Send(c, new JsonObject { ["t"] = "card", ["tile"] = id, ["b"] = button, ["row"] = row, ["ok"] = error is null });
+            if (!string.IsNullOrEmpty(error)) Send(c, new JsonObject { ["t"] = "toast", ["text"] = error });
+        });
+    }
+
+    /// <summary>Kartın içindeki düğmeyi ya da satırı çalıştırır. Olduysa boş, olmadıysa sebebini döndürür.</summary>
+    public async Task<string?> PressCard(Tile tile, int? button, string? row)
+    {
+        var name = tile.Label ?? tile.Id;
+        try
+        {
+            if (tile.Kind != "plugin" || tile.Plugin is not { } spec) return "";
+            if (row is null && button is null or < 0) { Plugins.Retry(spec); return null; }
+            if (row is not null)
+            {
+                // Tablet yalnız ekranda duran satırın adını söyler; kartta olmayan bir şey için komut çalışmaz
+                if (spec.RowTap != true || Plugins.RowAction(spec) is not { } act) return "";
+                if (Plugins.Rich(Plugins.Value(spec), spec)?.Items.FirstOrDefault(i => i.Key == row) is not { } item) throw new InvalidOperationException(T("That row isn't there any more."));
+                name = item.Name;
+                await Plugins.RunActionAsync(spec.Plugin, act.Id, Plugins.ArgsFor(spec, act.Id, null), row);
+            }
+            else
+            {
+                if (button is not { } n || spec.Buttons is not { } list || n < 0 || n >= list.Count || list[n].Action is not { } action) return "";
+                name = list[n].Label ?? Editor.Jobs.Face(action, this, CurrentProfile).Name;
+                if (action is { Type: "plugin", Plugin: { } own } && own.Plugin == spec.Plugin) await Plugins.RunActionAsync(own.Plugin, own.Item, Plugins.ArgsFor(spec, own.Item, own.Args));
+                else await Actions.RunAsync(action);
+            }
+            Plugins.ReadSoon(spec);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            Log?.Invoke(T("Couldn't run '{0}': {1}", name, ex.Message), LogKind.Error);
+            var why = ex.Message.Split('\n')[0].Trim();
+            return $"{name}: {(why.Length > 90 ? why[..89] + "…" : why)}";
+        }
+    }
+
+    // Düğmelerin tablete giden hali. Sayfa değiştiren düğmeyi tablet kendi yapar, öbür tabletler yerinde kalır.
+    JsonArray? ButtonsJson(Tile t, float w, float h, float density)
+    {
+        if (t.Kind != "plugin" || t.Plugin?.Buttons is not { Count: > 0 } list) return null;
+        var size = (int)Math.Round((CardButtons.IsTall(list.Count, w / density, h / density) ? 21 : 18) * density);
+        var made = new JsonArray();
+        foreach (var b in list)
+        {
+            var (name, icon) = Editor.Jobs.Face(b.Action, this, CurrentProfile);
+            icon = b.Icon ?? icon;
+            var png = IconRenderer.Render(icon, size, "#FFFFFF");
+            var nav = b.Action?.Type is "page" or "folder" or "back" ? b.Action.Type : null;
+            made.Add(new JsonObject
+            {
+                ["l"] = Vars.Expand(b.Label ?? name), ["i"] = png is null ? null : Convert.ToBase64String(png),
+                // Düz simge kartın yazı renginde çizilir, program simgesi kendi renginde kalır
+                ["g"] = icon.StartsWith("glyph:", StringComparison.OrdinalIgnoreCase) ? true : null,
+                ["ask"] = b.Ask, ["nav"] = nav, ["to"] = nav is "page" or "folder" ? b.Action!.Page : null,
+            });
+        }
+        return made;
+    }
+
+    JsonObject? RowsJson(Tile t, float density)
+    {
+        if (t.Kind != "plugin" || t.Plugin?.RowTap != true || Plugins.RowAction(t.Plugin) is not { } act) return null;
+        var png = IconRenderer.Render(Editor.Jobs.RowIcon(act), (int)Math.Round(18 * density), "#FFFFFF");
+        return new JsonObject { ["i"] = png is null ? null : Convert.ToBase64String(png), ["ask"] = t.Plugin.RowAsk != false };
     }
 
     public bool IsOn(Tile t) => t.Kind == "toggle" && (t.Source switch
@@ -750,7 +850,7 @@ public sealed class DeckServer : IDisposable
         Profile p;
         lock (_profileLock) p = _profile;
         return p.Pages.Any(pg => pg.Tiles.Any(t =>
-            Variables.Uses(t.Label, name) || Variables.Uses(t.Sub, name) || Variables.Uses(t.On?.Label, name) || Variables.Uses(t.On?.Sub, name)));
+            Variables.Uses(t.Label, name) || Variables.Uses(t.Sub, name) || Variables.Uses(t.On?.Label, name) || Variables.Uses(t.On?.Sub, name) || t.Plugin?.Buttons?.Any(b => Variables.Uses(b.Label, name)) == true));
     }
 
     void ScheduleRelayout()
@@ -802,6 +902,37 @@ public sealed class DeckServer : IDisposable
         foreach (var c in _clients.Keys.Where(c => c.Paired)) Send(c, msg);
     }
 
+    // Kartın kendi görünümü. Hesabı burada yapılır; tablet yalnız çizer.
+    JsonObject? LookJson(Tile t, Theme theme, float w, float h, float density)
+    {
+        if (t.Look is not { } l) return null;
+        var pic = l.Back?.Type == "image" ? Assets.TilePicture(l.Back.Image, (int)Math.Round(w), (int)Math.Round(h), l.Back.Dim ?? TileLook.DefaultDim) : null;
+        var th = l.Apply(theme, pic?.Average);
+        string? img = null;
+        if (pic is { } p)
+        {
+            using var ms = new MemoryStream();
+            using var prm = new System.Drawing.Imaging.EncoderParameters(1);
+            prm.Param[0] = new System.Drawing.Imaging.EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 85L);
+            var jpg = System.Drawing.Imaging.ImageCodecInfo.GetImageEncoders().First(e => e.FormatID == System.Drawing.Imaging.ImageFormat.Jpeg.Guid);
+            lock (p.Image) p.Image.Save(ms, jpg, prm);
+            img = Convert.ToBase64String(ms.ToArray());
+        }
+        return new JsonObject
+        {
+            ["tile"] = th.Tile, ["text"] = th.Text, ["sub"] = th.SubText, ["style"] = th.Style, ["radius"] = th.Radius * density,
+            ["back"] = l.Back?.Type,
+            ["c1"] = l.Back?.Type is "solid" or "gradient" ? Editor.Ui.Hex(l.Back.First) : null,
+            ["c2"] = l.Back?.Type == "gradient" ? Editor.Ui.Hex(l.Back.Second) : null,
+            ["ang"] = l.Back?.Type == "gradient" ? l.Back.Angle ?? 135 : null,
+            ["img"] = img,
+            ["fill"] = l.Back?.Fill is { } f ? f / 100.0 : null,
+            ["lc"] = l.Frame?.Color, ["ln"] = l.Frame?.Line,
+            ["ts"] = l.Text?.Size is not null ? Math.Round(TileLook.TextScale(t, w, h, density), 2) : null, ["tw"] = l.Text?.Weight, ["al"] = l.Text?.Align,
+            ["hide"] = l.Text?.Hide, ["ip"] = l.Icon?.Place,
+        };
+    }
+
     void SendLayout(Client c)
     {
         Profile p; int rev;
@@ -822,15 +953,18 @@ public sealed class DeckServer : IDisposable
                 var tw = tr.Width;
                 var tht = tr.Height;
                 var hasText = !string.IsNullOrWhiteSpace(t.Label);
-                var iconPx = (int)Math.Round(Math.Min(tw * 0.42, tht * (hasText ? 0.36 : 0.55)));
-                var iconColor = t.IconColor ?? t.Color ?? th.Text;
+                var iconPx = TileLook.IconSize(t, tw, tht, hasText, c.Density);
+                // Renk seçilmediyse simge, yazıyla aynı renkte
+                var look = LookJson(t, th, tw, tht, c.Density);
+                var plain = (string?)look?["text"] ?? th.Text;
+                var iconColor = t.IconColor ?? t.Color ?? plain;
                 var png = IconRenderer.Render(t.Icon, iconPx, iconColor);
                 var nav = t.Kind is null or "button" && t.Action?.Type is "page" or "folder" or "back" ? t.Action!.Type : null;
                 JsonObject? on = null;
                 if (t.Kind == "toggle")
                 {
                     var v = t.On ?? new TileVariant();
-                    var onIcon = IconRenderer.Render(v.Icon ?? t.Icon, iconPx, v.Color ?? t.IconColor ?? t.Color ?? th.Text);
+                    var onIcon = IconRenderer.Render(v.Icon ?? t.Icon, iconPx, v.Color ?? t.IconColor ?? t.Color ?? plain);
                     on = new JsonObject
                     {
                         ["label"] = Vars.Expand(v.Label ?? t.Label),
@@ -860,6 +994,7 @@ public sealed class DeckServer : IDisposable
                 tiles.Add(new JsonObject
                 {
                     ["gif"] = gif,
+                    ["lk"] = look,
                     ["live"] = LiveJson(t, th),
                     ["media"] = t.Kind == "media" ? new JsonObject
                     {
@@ -888,6 +1023,9 @@ public sealed class DeckServer : IDisposable
                     ["pv"] = t.Kind == "plugin" ? new JsonObject
                     {
                         ["name"] = Plugins.Find(t.Plugin?.Plugin)?.Data.FirstOrDefault(d => d.Id == t.Plugin?.Item)?.Name ?? T("Plugin"),
+                        ["view"] = t.Plugin?.View,
+                        ["bt"] = ButtonsJson(t, tw, tht, c.Density),
+                        ["rt"] = RowsJson(t, c.Density),
                     } : null,
                     ["pulse"] = t.Kind == "toggle" && t.Source == "plugin" && Plugins.DataItem(t.Plugin)?.Pulse == true ? true : null,
                     ["kind"] = t.Kind ?? "button",
@@ -895,7 +1033,7 @@ public sealed class DeckServer : IDisposable
                     ["id"] = t.Id,
                     ["x"] = t.X, ["y"] = t.Y, ["w"] = t.W, ["h"] = t.H,
                     ["label"] = Vars.Expand(t.Label),
-                    ["sub"] = Vars.Expand(t.Sub),
+                    ["sub"] = Unavailable(t) ?? Vars.Expand(t.Sub),
                     ["hold"] = t.Hold is not null ? true : null,
                     ["dbl"] = t.Double is not null ? true : null,
                     ["color"] = t.Color,
@@ -945,7 +1083,7 @@ public sealed class DeckServer : IDisposable
 
         var pvs = new JsonObject();
         foreach (var t in p.Pages.SelectMany(pg => pg.Tiles))
-            if (t.Kind == "plugin" && t.Plugin is not null && Plugins.ValueJson(t.Plugin) is { } pvj) pvs[t.Id] = pvj;
+            if (t.Kind == "plugin" && t.Plugin is not null && Plugins.ValueJson(t) is { } pvj) pvs[t.Id] = pvj;
         if (pvs.Count > 0) Send(c, new JsonObject { ["t"] = "pv", ["s"] = pvs });
 
         if (HasKind(p, "weather") && Weather.Current is { } wx) Send(c, (JsonObject)wx.DeepClone());
@@ -1424,6 +1562,7 @@ ol{text-align:left;color:#C9D2E3;font-size:15px;line-height:1.7;padding-left:22p
         Sensors.Dispose();
         Media.Dispose();
         Weather.Dispose();
+        Discord.Dispose();
         Plugins.Dispose();
         _watcher?.Dispose();
         _apkWatcher?.Dispose();

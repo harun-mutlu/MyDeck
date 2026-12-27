@@ -152,7 +152,7 @@ class MainActivity : Activity(), Connection.Listener, DeckView.Listener {
         Thread({
             try {
                 if (!layoutFile.exists()) return@Thread
-                val l = Layout.parse(JSONObject(layoutFile.readText()))
+                val l = Layout.parse(JSONObject(layoutFile.readText()), resources.displayMetrics.density)
                 runOnUiThread {
                     if (deck.hasLayout) return@runOnUiThread
                     screen.idleSec = l.idleSec
@@ -182,6 +182,7 @@ class MainActivity : Activity(), Connection.Listener, DeckView.Listener {
     }
 
     override fun onStatus(state: Connection.State, detail: String) {
+        if (state != Connection.State.CONNECTED) CardRuns.drop()
         lastState = state; lastDetail = detail
         screen.onConnected(state == Connection.State.CONNECTED)
         overlay.set(state, detail, deck.hasLayout)
@@ -242,6 +243,14 @@ class MainActivity : Activity(), Connection.Listener, DeckView.Listener {
     }
 
     override fun onToast(text: String) = deck.showToast(text)
+
+    override fun onCard(tile: String, button: Int, row: String?, ok: Boolean) = deck.cardDone(tile, button, row, ok)
+
+    override fun onCard(tile: DeckTile, button: Int, row: String?) {
+        val m = JSONObject().put("t", "card").put("tile", tile.id)
+        if (row != null) m.put("row", row) else m.put("b", button)
+        connection.send(m)
+    }
 
     override fun onState(states: JSONObject) = deck.applyStates(states)
 

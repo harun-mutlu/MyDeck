@@ -3,6 +3,7 @@
   "name": "Spotify",
   "description": "Controls the Spotify desktop app, even while another app is playing. No account or Premium needed.",
   "version": "1.0",
+  "format": 1,
   "author": "MyDeck",
   "actions": [
     {
@@ -33,7 +34,7 @@
     {
       "id": "now",
       "name": "Now playing",
-      "description": "Song and artist. Set the tile's press action to “Play / pause” to control it too.",
+      "description": "The song and the artist.",
       "command": "powershell -NoProfile -ExecutionPolicy Bypass -File spotify.ps1 -Do now",
       "seconds": 5
     }

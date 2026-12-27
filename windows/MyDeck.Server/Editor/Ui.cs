@@ -18,6 +18,8 @@ static class Ui
     public static readonly Color Good = ColorTranslator.FromHtml("#6EE7A1");
     public static readonly Color Bad = ColorTranslator.FromHtml("#FF6B6B");
 
+    public static readonly Color Warn = ColorTranslator.FromHtml("#FFC36B");
+
     public static readonly Font Body = new("Segoe UI", 9.75f);
     public static readonly Font Small = new("Segoe UI", 8.75f);
     public static readonly Font Strong = new("Segoe UI Semibold", 9.75f);

@@ -1,0 +1,108 @@
+{
+  "id": "pc-overview",
+  "name": "PC overview",
+  "description": "One tile for each ready-made layout, filled with facts about this PC.",
+  "version": "1.1",
+  "author": "MyDeck",
+  "format": 1,
+  "data": [
+    {
+      "id": "summary",
+      "name": "This PC",
+      "description": "Processor, memory, disk and network on one tile.",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File pc-overview.ps1 -Show summary",
+      "seconds": 5
+    },
+    {
+      "id": "disks",
+      "name": "Disks",
+      "description": "How full every drive is.",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File pc-overview.ps1 -Show disks",
+      "seconds": 60
+    },
+    {
+      "id": "memory",
+      "name": "Biggest programs",
+      "description": "The programs that use the most memory.",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File pc-overview.ps1 -Show memory",
+      "seconds": 10
+    },
+    {
+      "id": "answer",
+      "name": "Answer time",
+      "description": "Round-trip time to an address, as a graph.",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File pc-overview.ps1 -Show answer -Text \"{address}\"",
+      "seconds": 5,
+      "fields": [
+        {
+          "id": "address",
+          "name": "Address",
+          "default": "1.1.1.1",
+          "hint": "e.g. 1.1.1.1 or google.com"
+        }
+      ]
+    },
+    {
+      "id": "online",
+      "name": "Is it up?",
+      "description": "Checks if the addresses you list answer.",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File pc-overview.ps1 -Show online -Text \"{addresses}\"",
+      "seconds": 30,
+      "rowAction": "open-address",
+      "fields": [
+        {
+          "id": "addresses",
+          "name": "Addresses",
+          "default": "1.1.1.1, github.com",
+          "hint": "e.g. 192.168.1.10, github.com"
+        }
+      ]
+    },
+    {
+      "id": "picture",
+      "name": "Latest picture",
+      "description": "The newest picture in a folder.",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File pc-overview.ps1 -Show picture -Text \"{folder}\\.\"",
+      "seconds": 10,
+      "fields": [
+        {
+          "id": "folder",
+          "name": "Folder",
+          "default": "%USERPROFILE%\\Pictures\\Screenshots",
+          "hint": "Folder with your pictures"
+        }
+      ]
+    }
+  ],
+  "actions": [
+    {
+      "id": "open-address",
+      "name": "Open in browser",
+      "description": "Opens the address you tapped.",
+      "icon": "glyph:E774",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File pc-overview.ps1 -Show open-address"
+    },
+    {
+      "id": "open-folder",
+      "name": "Open folder",
+      "description": "Opens the picture folder.",
+      "icon": "glyph:E8B7",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File pc-overview.ps1 -Show open-folder -Text \"{folder}\\.\"",
+      "fields": [
+        {
+          "id": "folder",
+          "name": "Folder",
+          "default": "%USERPROFILE%\\Pictures\\Screenshots",
+          "hint": "Folder with your pictures"
+        }
+      ]
+    },
+    {
+      "id": "task-manager",
+      "name": "Task Manager",
+      "description": "Opens Windows Task Manager.",
+      "icon": "glyph:E9D9",
+      "command": "powershell -NoProfile -ExecutionPolicy Bypass -File pc-overview.ps1 -Show task-manager"
+    }
+  ]
+}

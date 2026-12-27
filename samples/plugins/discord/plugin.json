@@ -3,6 +3,7 @@
   "name": "Discord",
   "description": "Mute, deafen and jump to a channel. Mute and deafen need a keybind in Discord, see each action.",
   "version": "1.0",
+  "format": 1,
   "author": "MyDeck",
   "actions": [
     {

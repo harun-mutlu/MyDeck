@@ -26,6 +26,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="MyDeck.ico" LogicalName="MyDeck.ico" />
+    <EmbeddedResource Include="Templates\*.ps1" LogicalName="plugin-%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../android/deck/src/main/assets/weather-art.png" LogicalName="weather-art.png" />
   </ItemGroup>
 

@@ -36,7 +36,7 @@ An optional USB mode, where the tablet doesn't have to join the network at all, 
 
 ## Editing the deck
 
-Click **Open editor** in the main window. Drag tiles around, pick an action on the right, and changes reach the tablet as soon as you save. The **Virtual deck** window shows the same deck on the PC, and you can use every tile there too.
+Click **Open editor** in the main window. Click an empty spot to add a tile, drag tiles around, change them on the right, and changes reach the tablet as soon as you save. The **Virtual deck** window shows the same deck on the PC, and you can use every tile there too.
 
 ![The virtual deck window](docs/virtual-deck.png)
 
@@ -57,7 +57,11 @@ Pages can switch on their own when a given program comes to the front.
 
 Under **Appearance and wallpaper** you can pick a theme and a tile style, use an image or a video as wallpaper, and save your look as a theme file to share.
 
+A single tile can look different from the rest. Click it and open **Text**, **Background**, **Frame and corners** or **Icon** on the right. **Copy look** and **Paste look** carry it to another tile, and one button uses it on the whole page. Anything you don't touch keeps following the theme.
+
 ## Plugins
+
+This page describes the code on `main`. The try window, ready-made layouts, buttons inside tiles, tile styles and the new setting types come with the next release and aren't in 1.1.0.
 
 A plugin is a folder with a `plugin.json` file and whatever scripts it needs, packed as a `.zip` or `.mydeckplugin` file. Install it from **Plugins** in the editor, or drop the file on that window.
 
@@ -80,9 +84,13 @@ A plugin is a folder with a `plugin.json` file and whatever scripts it needs, pa
 }
 ```
 
-`actions` entries run their command when a tile is pressed. `data` entries run every `seconds` seconds and the last line they print becomes the tile's value. If that line is JSON, these keys are read: `value`, `sub`, `color` and `percent` (0 to 1). `{field}` in a command is replaced with what the user typed into that field.
+`actions` entries run their command when a tile is pressed. `data` entries run every `seconds` seconds and the last line they print becomes the tile's value. If that line is JSON, these keys are read: `value`, `sub`, `color` and `percent` (0 to 1). `{field}` in a command is replaced with what the user set in that field: text, a pick from a list, a switch or a number. Passwords and API keys have a type of their own and are kept encrypted.
 
-Plugins run commands on your PC with your permissions, so only install ones you trust. Examples are in [`samples/plugins`](samples/plugins): Spotify, Discord, counter, ping, screen off, audio device switcher, power (sleep, restart, shut down), light/dark mode and system info. Each release also has them as ready-to-install `.mydeckplugin` files. See [PLUGINS.md](PLUGINS.md) for how to write your own.
+A tile that shows information can also hold up to four buttons of its own, and lists can have rows you tap. Both are under **Buttons** in the tile's settings.
+
+When a plugin stops answering, its tile keeps the last information in faded colours and shows how old it is. Later it says what went wrong, and a tap tries again. **If information stops coming** sets how long that takes.
+
+Plugins run commands on your PC with your permissions, so only install ones you trust. Examples are in [`samples/plugins`](samples/plugins): Spotify, Discord, counter, ping, screen off, audio device switcher, power (sleep, restart, shut down), light/dark mode, system info and a PC overview that shows every ready-made layout. Each release also has them as ready-to-install `.mydeckplugin` files. To write your own, press **New plugin** in the Plugins window. MyDeck makes a small working plugin and opens a window where you see the tile while you change the script. [PLUGINS.md](PLUGINS.md) explains the rest.
 
 Plugins made for other deck apps don't work in MyDeck.
 

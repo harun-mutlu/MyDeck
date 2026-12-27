@@ -115,6 +115,10 @@ public static class Actions
 
     static readonly HashSet<ushort> Extended = new() { 0x2E, 0x2D, 0x24, 0x23, 0x21, 0x22, 0x26, 0x28, 0x25, 0x27, 0x5B, 0x2C };
 
+    /// <summary>Kısayolda tanınmayan ilk tuşu döner, sorun yoksa null.</summary>
+    public static string? BadKey(string chord) =>
+        chord.Length == 0 ? "" : chord.Replace(" ", "").Split('+', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault(p => !Vk.ContainsKey(p));
+
     public static void SendChord(string chord)
     {
         var parts = chord.Replace(" ", "").Split('+', StringSplitOptions.RemoveEmptyEntries);
