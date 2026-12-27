@@ -1,6 +1,6 @@
 # Writing a MyDeck plugin
 
-This guide describes the code on `main`, which is ahead of the 1.1.0 release. Layouts, buttons inside tiles, setting types and the try window need the next release.
+Layouts, buttons inside tiles, setting types and the try window need MyDeck 1.2.0 or newer.
 
 A plugin is a folder with a `plugin.json` file and the scripts it runs. It can add two things to MyDeck:
 

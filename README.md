@@ -61,8 +61,6 @@ A single tile can look different from the rest. Click it and open **Text**, **Ba
 
 ## Plugins
 
-This page describes the code on `main`. The try window, ready-made layouts, buttons inside tiles, tile styles and the new setting types come with the next release and aren't in 1.1.0. [Here is everything that's coming](.github/release-notes.md).
-
 A plugin is a folder with a `plugin.json` file and whatever scripts it needs, packed as a `.zip` or `.mydeckplugin` file. Install it from **Plugins** in the editor, or drop the file on that window.
 
 ```json
